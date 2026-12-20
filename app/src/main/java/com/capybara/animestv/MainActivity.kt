@@ -1,104 +1,144 @@
+
 package com.capybara.animestv
 
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.os.Bundle
-import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.FrameLayout
 
 class MainActivity : Activity() {
-    private lateinit var root: FrameLayout
+
     private lateinit var webView: WebView
-    private var fullscreenView: View? = null
-    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private var cleanupAttempted = false
+
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
+    companion object {
+        private const val BASE_URL =
+            "https://capybara-animes-pwa-corrigido.vercel.app/"
+
+        private const val CLEANUP_SCRIPT = """
+            (async function() {
+                try {
+                    if ('serviceWorker' in navigator) {
+                        const registrations =
+                            await navigator.serviceWorker.getRegistrations();
+
+                        await Promise.all(
+                            registrations.map(reg => reg.unregister())
+                        );
+                    }
+
+                    if ('caches' in window) {
+                        const keys = await caches.keys();
+
+                        await Promise.all(
+                            keys.map(key => caches.delete(key))
+                        );
+                    }
+                } catch (e) {
+                    console.error('Limpeza:', e);
+                }
+
+                window.location.replace(
+                    'https://capybara-animes-pwa-corrigido.vercel.app/'
+                );
+            })();
+        """
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        enterImmersiveMode()
+        hideSystemUI()
 
-        root = FrameLayout(this)
-        webView = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.databaseEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.setSupportMultipleWindows(false)
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        webView = WebView(this)
+        setContentView(webView)
 
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: WebResourceRequest?
-                ): Boolean = false
+        val settings = webView.settings
+
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance()
+            .setAcceptThirdPartyCookies(webView, true)
+
+        // Limpeza do cache antigo do WebView
+        webView.clearCache(true)
+        webView.clearHistory()
+        WebStorage.getInstance().deleteAllData()
+
+        webView.webViewClient = object : WebViewClient() {
+
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+
+                if (!cleanupAttempted && url.startsWith(BASE_URL)) {
+                    cleanupAttempted = true
+
+                    // Remove registros antigos do PWA e recarrega o site.
+                    view.evaluateJavascript(CLEANUP_SCRIPT, null)
+                }
             }
+        }
 
-            webChromeClient = object : WebChromeClient() {
-                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                    if (view == null) return
-                    if (fullscreenView != null) {
-                        callback?.onCustomViewHidden()
-                        return
-                    }
-                    fullscreenView = view
-                    fullscreenCallback = callback
-                    webView.visibility = View.GONE
-                    root.addView(
-                        view,
-                        FrameLayout.LayoutParams(
-                            FrameLayout.LayoutParams.MATCH_PARENT,
-                            FrameLayout.LayoutParams.MATCH_PARENT
-                        )
+        webView.webChromeClient = object : WebChromeClient() {
+
+            override fun onShowCustomView(
+                view: View,
+                callback: CustomViewCallback
+            ) {
+                if (customView != null) {
+                    callback.onCustomViewHidden()
+                    return
+                }
+
+                customView = view
+                customViewCallback = callback
+
+                webView.visibility = View.GONE
+                addContentView(
+                    view,
+                    android.view.ViewGroup.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
                     )
-                    enterImmersiveMode()
+                )
+
+                hideSystemUI()
+            }
+
+            override fun onHideCustomView() {
+                customView?.let {
+                    (it.parent as? android.view.ViewGroup)?.removeView(it)
                 }
 
-                override fun onHideCustomView() {
-                    hideFullscreen()
-                }
+                customView = null
+                customViewCallback?.onCustomViewHidden()
+                customViewCallback = null
+
+                webView.visibility = View.VISIBLE
+                hideSystemUI()
             }
         }
 
-        root.addView(
-            webView,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
-        setContentView(root)
-
-        if (savedInstanceState == null) {
-            webView.loadUrl("https://capybara-animes-pwa-corrigido.vercel.app/")
-        } else {
-            webView.restoreState(savedInstanceState)
-        }
+        webView.loadUrl(BASE_URL)
     }
 
-    private fun hideFullscreen() {
-        val view = fullscreenView ?: return
-        root.removeView(view)
-        fullscreenView = null
-        val callback = fullscreenCallback
-        fullscreenCallback = null
-        webView.visibility = View.VISIBLE
-        callback?.onCustomViewHidden()
-        enterImmersiveMode()
-    }
-
-    private fun enterImmersiveMode() {
-        @Suppress("DEPRECATION")
+    private fun hideSystemUI() {
         window.decorView.systemUiVisibility = (
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 or View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -106,33 +146,33 @@ class MainActivity : Activity() {
                 or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-            )
+        )
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        webView.saveState(outState)
-        super.onSaveInstanceState(outState)
-    }
-
-    @Deprecated("Deprecated in Android API")
+    @Deprecated("Deprecated in Android")
     override fun onBackPressed() {
-        when {
-            fullscreenView != null -> hideFullscreen()
-            webView.canGoBack() -> webView.goBack()
-            else -> super.onBackPressed()
+        if (customView != null) {
+            webView.webChromeClient?.onHideCustomView()
+        } else if (webView.canGoBack()) {
+            webView.goBack()
+        } else {
+            super.onBackPressed()
         }
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK && fullscreenView != null) {
-            hideFullscreen()
-            return true
-        }
-        return super.onKeyDown(keyCode, event)
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+        webView.resumeTimers()
+        hideSystemUI()
+    }
+
+    override fun onPause() {
+        webView.onPause()
+        super.onPause()
     }
 
     override fun onDestroy() {
-        root.removeView(webView)
         webView.destroy()
         super.onDestroy()
     }
