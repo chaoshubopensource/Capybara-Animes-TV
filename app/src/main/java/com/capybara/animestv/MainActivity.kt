@@ -7,7 +7,9 @@ import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.ServiceWorkerController
 import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -15,8 +17,8 @@ import android.webkit.WebViewClient
 class MainActivity : Activity() {
 
     private lateinit var webView: WebView
-    private var cleanupAttempted = false
 
+    private var cleanupAttempted = false
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
@@ -44,7 +46,7 @@ class MainActivity : Activity() {
                         );
                     }
                 } catch (e) {
-                    console.error('Limpeza:', e);
+                    console.error('Capybara cleanup:', e);
                 }
 
                 window.location.replace(
@@ -61,6 +63,14 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUI()
 
+        if (android.os.Build.VERSION.SDK_INT >=
+            android.os.Build.VERSION_CODES.N
+        ) {
+            ServiceWorkerController.getInstance()
+                .serviceWorkerWebSettings.cacheMode =
+                WebSettings.LOAD_NO_CACHE
+        }
+
         webView = WebView(this)
         setContentView(webView)
 
@@ -68,28 +78,32 @@ class MainActivity : Activity() {
 
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        settings.databaseEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
-        settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+        settings.cacheMode = WebSettings.LOAD_NO_CACHE
+
+        // Remove o identificador de Android WebView do User-Agent.
+        settings.userAgentString = settings.userAgentString
+            .replace("; wv", "")
+            .replace("Version/4.0 ", "")
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance()
             .setAcceptThirdPartyCookies(webView, true)
 
-        // Limpeza do cache antigo do WebView
         webView.clearCache(true)
         webView.clearHistory()
         WebStorage.getInstance().deleteAllData()
 
         webView.webViewClient = object : WebViewClient() {
 
-            override fun onPageFinished(view: WebView, url: String) {
+            override fun onPageFinished(
+                view: WebView,
+                url: String
+            ) {
                 super.onPageFinished(view, url)
 
                 if (!cleanupAttempted && url.startsWith(BASE_URL)) {
                     cleanupAttempted = true
-
-                    // Remove registros antigos do PWA e recarrega o site.
                     view.evaluateJavascript(CLEANUP_SCRIPT, null)
                 }
             }
@@ -110,6 +124,7 @@ class MainActivity : Activity() {
                 customViewCallback = callback
 
                 webView.visibility = View.GONE
+
                 addContentView(
                     view,
                     android.view.ViewGroup.LayoutParams(
@@ -122,20 +137,24 @@ class MainActivity : Activity() {
             }
 
             override fun onHideCustomView() {
-                customView?.let {
-                    (it.parent as? android.view.ViewGroup)?.removeView(it)
-                }
-
-                customView = null
-                customViewCallback?.onCustomViewHidden()
-                customViewCallback = null
-
-                webView.visibility = View.VISIBLE
-                hideSystemUI()
+                closeCustomView()
             }
         }
 
         webView.loadUrl(BASE_URL)
+    }
+
+    private fun closeCustomView() {
+        customView?.let {
+            (it.parent as? android.view.ViewGroup)?.removeView(it)
+        }
+
+        customView = null
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+
+        webView.visibility = View.VISIBLE
+        hideSystemUI()
     }
 
     private fun hideSystemUI() {
@@ -152,7 +171,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Android")
     override fun onBackPressed() {
         if (customView != null) {
-            webView.webChromeClient?.onHideCustomView()
+            closeCustomView()
         } else if (webView.canGoBack()) {
             webView.goBack()
         } else {
