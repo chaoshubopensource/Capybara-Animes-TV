@@ -3,6 +3,7 @@ package com.capybara.animestv
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -17,43 +18,15 @@ import android.webkit.WebViewClient
 class MainActivity : Activity() {
 
     private lateinit var webView: WebView
-
-    private var cleanupAttempted = false
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var redirecting = false
 
     companion object {
         private const val BASE_URL =
             "https://capybara-animes-pwa-corrigido.vercel.app/"
 
-        private const val CLEANUP_SCRIPT = """
-            (async function() {
-                try {
-                    if ('serviceWorker' in navigator) {
-                        const registrations =
-                            await navigator.serviceWorker.getRegistrations();
-
-                        await Promise.all(
-                            registrations.map(reg => reg.unregister())
-                        );
-                    }
-
-                    if ('caches' in window) {
-                        const keys = await caches.keys();
-
-                        await Promise.all(
-                            keys.map(key => caches.delete(key))
-                        );
-                    }
-                } catch (e) {
-                    console.error('Capybara cleanup:', e);
-                }
-
-                window.location.replace(
-                    'https://capybara-animes-pwa-corrigido.vercel.app/'
-                );
-            })();
-        """
+        private const val OLD_MOCHI = "mochianimes.netlify.app"
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -63,9 +36,7 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUI()
 
-        if (android.os.Build.VERSION.SDK_INT >=
-            android.os.Build.VERSION_CODES.N
-        ) {
+        if (android.os.Build.VERSION.SDK_INT >= 24) {
             ServiceWorkerController.getInstance()
                 .serviceWorkerWebSettings.cacheMode =
                 WebSettings.LOAD_NO_CACHE
@@ -74,17 +45,12 @@ class MainActivity : Activity() {
         webView = WebView(this)
         setContentView(webView)
 
-        val settings = webView.settings
-
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        settings.mediaPlaybackRequiresUserGesture = false
-        settings.cacheMode = WebSettings.LOAD_NO_CACHE
-
-        // Remove o identificador de Android WebView do User-Agent.
-        settings.userAgentString = settings.userAgentString
-            .replace("; wv", "")
-            .replace("Version/4.0 ", "")
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            cacheMode = WebSettings.LOAD_NO_CACHE
+        }
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance()
@@ -96,15 +62,26 @@ class MainActivity : Activity() {
 
         webView.webViewClient = object : WebViewClient() {
 
-            override fun onPageFinished(
+            override fun shouldOverrideUrlLoading(
                 view: WebView,
                 url: String
-            ) {
-                super.onPageFinished(view, url)
+            ): Boolean = blockMochi(url)
 
-                if (!cleanupAttempted && url.startsWith(BASE_URL)) {
-                    cleanupAttempted = true
-                    view.evaluateJavascript(CLEANUP_SCRIPT, null)
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: android.webkit.WebResourceRequest
+            ): Boolean = blockMochi(request.url.toString())
+
+            override fun onPageStarted(
+                view: WebView,
+                url: String,
+                favicon: android.graphics.Bitmap?
+            ) {
+                super.onPageStarted(view, url, favicon)
+
+                if (isMochi(url)) {
+                    view.stopLoading()
+                    goToCapybara()
                 }
             }
         }
@@ -122,7 +99,6 @@ class MainActivity : Activity() {
 
                 customView = view
                 customViewCallback = callback
-
                 webView.visibility = View.GONE
 
                 addContentView(
@@ -142,6 +118,33 @@ class MainActivity : Activity() {
         }
 
         webView.loadUrl(BASE_URL)
+    }
+
+    private fun isMochi(url: String): Boolean {
+        return Uri.parse(url).host.equals(
+            OLD_MOCHI,
+            ignoreCase = true
+        )
+    }
+
+    private fun blockMochi(url: String): Boolean {
+        if (isMochi(url)) {
+            goToCapybara()
+            return true
+        }
+        return false
+    }
+
+    private fun goToCapybara() {
+        if (redirecting) return
+
+        redirecting = true
+        webView.stopLoading()
+
+        webView.post {
+            webView.loadUrl(BASE_URL)
+            redirecting = false
+        }
     }
 
     private fun closeCustomView() {
