@@ -11,7 +11,6 @@ import android.webkit.CookieManager
 import android.webkit.ServiceWorkerController
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
-import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 
@@ -58,7 +57,6 @@ class MainActivity : Activity() {
 
         webView.clearCache(true)
         webView.clearHistory()
-        WebStorage.getInstance().deleteAllData()
 
         webView.webViewClient = object : WebViewClient() {
 

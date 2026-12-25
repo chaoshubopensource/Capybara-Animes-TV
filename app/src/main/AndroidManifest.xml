@@ -6,7 +6,8 @@
 
     <application
         android:allowBackup="false"
-        android:banner="@drawable/tv_banner"
+        android:banner="@drawable/capy_banner"
+        android:icon="@drawable/capy_icon"
         android:label="Capybara Animes"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
