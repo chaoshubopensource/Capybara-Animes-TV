@@ -1,0 +1,5 @@
+app
+.github
+*.kts
+gradle.properties
+README.md
