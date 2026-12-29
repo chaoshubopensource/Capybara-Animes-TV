@@ -47,7 +47,7 @@ object Store {
         if (me.id == x.id) me = x
     }
     fun delete(x: Profile) {
-        p.edit().remove("${x.id}:cont").remove("${x.id}:list").remove("${x.id}:seen").apply()
+        p.edit().remove("${x.id}:cont").remove("${x.id}:list").remove("${x.id}:seen").remove("${x.id}:likes").apply()
         saveProfiles(profiles().filter { it.id != x.id })
     }
 
@@ -76,6 +76,15 @@ object Store {
         val l = list()
         save(key("list"), JSONArray(if (name in l) l - name else listOf(name) + l).toString())
     }
+
+    fun likes(): Set<String> = strings(key("likes")).toHashSet()
+    fun toggleLike(name: String) {
+        val l = strings(key("likes"))
+        save(key("likes"), JSONArray(if (name in l) l - name else l + name).toString())
+    }
+
+    /** animes já assistidos, do mais recente pro mais antigo */
+    fun history(): List<String> = strings(key("seen")).asReversed().map { it.substringBefore("::") }.distinct()
 
     var color: Int
         get() = p.getInt("color", 5)

@@ -1,5 +1,8 @@
 package com.capybara.animes
 
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,13 +43,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 
-val BG = Color(0xFF121212)
+val BG = Color(0xFF111111)
 val S1 = Color(0xFF191919)
 val S2 = Color(0xFF1F1F1F)
 val S3 = Color(0xFF2A2A2A)
 val GRAY = Color(0xFFA5A5A5)
 
-val COLORS = listOf(0xFFFF7A1A, 0xFF8B5CF6, 0xFF3B82F6, 0xFF16A34A, 0xFFEC4899, 0xFFE50914).map { Color(it) }
+val COLORS = listOf(0xFFFF7A1A, 0xFF8B5CF6, 0xFF3B82F6, 0xFF16A34A, 0xFFEC4899, 0xFFED4B48).map { Color(it) }
 val accent: Color
     get() {
         Store.version
@@ -78,6 +81,19 @@ val IAspect = icon("M3 5 H21 V19 H3 Z M7 12 V9 H10 M17 12 V15 H14")
 val IPip = icon("M3 5 H21 V19 H3 Z M13 13 H18 V16 H13 Z")
 val IRight = icon("M9 6 L15 12 L9 18")
 val IPlus = icon("M12 5 V19 M5 12 H19")
+private const val HEART = "M12 20 C5 15 3 12 3 8.5 C3 6 5 4 7.5 4 C9.5 4 11 5 12 6.5 C13 5 14.500 4 16.500 4 C19 4 21 6 21 8.5 C21 12 19 15 12 20 Z"
+val IHeart = icon(HEART)
+val IHeartFull = icon(HEART, true)
+private const val THUMB = "M7 10 L11 3 C13 3 14 4 13.500 6 L13 9 H19 C20 9 21 10 20.700 11.500 L19 19 C18.800 20 18 21 17 21 H7 Z M3 10 H7 V21 H3 Z"
+val IThumb = icon(THUMB)
+val IThumbFull = icon(THUMB, true)
+val IShare = icon("M18 3 A2.500 2.500 0 1 0 18 8 A2.500 2.500 0 1 0 18 3 Z M6 9.500 A2.500 2.500 0 1 0 6 14.500 A2.500 2.500 0 1 0 6 9.500 Z M18 16 A2.500 2.500 0 1 0 18 21 A2.500 2.500 0 1 0 18 16 Z M8.200 10.800 L15.800 6.700 M8.200 13.200 L15.800 17.300")
+val IDown = icon("M6 9 L12 15 L18 9")
+val ISort = icon("M7 4 V20 M3 8 L7 4 L11 8 M14 11 H17 M14 15 H19 M14 19 H21")
+val IMenu = icon("M4 7 H20 M4 12 H20 M4 17 H20")
+val IEdit = icon("M4 20 H8 L19 9 L15 5 L4 16 Z")
+val ISwap = icon("M15 4 H19 V20 H15 M10 8 L14 12 L10 16 M14 12 H4")
+val IEyeOff = icon("M3 3 L21 21 M10 6 C16 5 20 10 21 12 L18.500 15 M6 7.500 C4 9 3 12 3 12 C5 16 9 19 14 18")
 
 fun img(u: String, w: String) = u.replace("/w1280/", "/$w/").replace("/w500/", "/$w/").replace("/original/", "/$w/")
 
@@ -87,13 +103,13 @@ fun Picture(url: String, modifier: Modifier, scale: ContentScale = ContentScale.
 
 @Composable
 fun Title(text: String) = Text(
-    text, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-    modifier = Modifier.padding(start = 14.dp, top = 22.dp, bottom = 10.dp, end = 14.dp)
+    text, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold,
+    modifier = Modifier.padding(start = 16.dp, top = 26.dp, bottom = 12.dp, end = 16.dp)
 )
 
 @Composable
 fun Poster(a: Anime, modifier: Modifier, open: (Anime) -> Unit) {
-    Box(modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(S2).clickable { open(a) }, Alignment.Center) {
+    Box(modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(S2).clickable { open(a) }, Alignment.Center) {
         if (a.poster.isEmpty()) Text(a.name, color = GRAY, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(6.dp))
         else Picture(img(a.poster, "w342"), Modifier.fillMaxSize())
     }
@@ -140,3 +156,8 @@ fun RoundIcon(icon: ImageVector, modifier: Modifier = Modifier, size: Int = 38, 
 
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.press(onClick: () -> Unit, onLong: () -> Unit) = this.combinedClickable(onClick = onClick, onLongClick = onLong)
+
+val FONT = FontFamily(
+    Font(R.font.figtree_regular, FontWeight.Normal), Font(R.font.figtree_semibold, FontWeight.SemiBold),
+    Font(R.font.figtree_bold, FontWeight.Bold), Font(R.font.figtree_extrabold, FontWeight.ExtraBold)
+)

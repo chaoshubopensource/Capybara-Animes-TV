@@ -29,7 +29,7 @@ class Library(val all: List<Anime>) {
 
 private val MARKS = Regex("\\p{Mn}+")
 private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
-data class Episode(val number: Int, val title: String, val overview: String, val image: String)
+data class Episode(val number: Int, val title: String, val overview: String, val image: String, val minutes: Int = 0)
 data class Source(val audio: String, val url: String, val sub: String)
 
 private const val LIB = "https://raw.githubusercontent.com/chaoshubopensource/bibliotecadeanimes/refs/heads/main/"
@@ -369,7 +369,7 @@ object Repo {
                     val still = it.str("still_path")
                     Episode(
                         it.optInt("episode_number"), it.str("name"), it.str("overview"),
-                        if (still.isEmpty()) "" else "https://image.tmdb.org/t/p/w500$still"
+                        if (still.isEmpty()) "" else "https://image.tmdb.org/t/p/w500$still", it.optInt("runtime")
                     )
                 }
         }.getOrDefault(emptyList())

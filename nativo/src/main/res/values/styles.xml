@@ -2,5 +2,5 @@
     <style name="Capy" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
     </style>
-    <color name="bg">#121212</color>
+    <color name="bg">#111111</color>
 </resources>

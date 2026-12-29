@@ -1,5 +1,11 @@
 package com.capybara.animes
 
+import android.content.Intent
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,13 +40,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,7 +58,6 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
     var audio by rememberSaveable(a.name) { mutableStateOf("") }
     var picking by remember { mutableStateOf(false) }
     var full by remember { mutableStateOf(false) }
-    val logo by produceState("", a.name) { value = Repo.logo(ctx, a) }
     val seasons by produceState(a.seasons, a.name) {
         if (a.tmdb == 0 && a.afId.isNotEmpty()) value = Repo.afSeasons(a).coerceAtLeast(1)
     }
@@ -69,87 +72,126 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
             .filter { it.second >= 10 }.sortedByDescending { it.second }.take(14).map { it.first }.toList()
     }
 
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-                Picture(img(a.backdrop.ifEmpty { a.poster }, "w780"), Modifier.fillMaxSize())
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to BG)))
-                RoundIcon(IBack, Modifier.padding(10.dp), onClick = back)
-            }
-        }
-        item {
-            Column(Modifier.padding(horizontal = 14.dp)) {
-                if (logo.isNotEmpty()) AsyncImage(logo, a.name, Modifier.fillMaxWidth(0.66f).height(72.dp), alignment = Alignment.CenterStart, contentScale = ContentScale.Fit)
-                else Text(a.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (a.rating > 0) Chip("★ %.1f".format(a.rating), Color(0xFFFFC83D))
-                    if (a.year.isNotEmpty()) Chip(a.year)
-                    Chip(if (a.movie) "Filme" else "Série")
-                    if (!a.movie && seasons > 1) Chip("$seasons temporadas")
-                }
-                val label = (if (cont != null) "Continuar" else "Assistir") + if (a.movie) "" else " T${cont?.s ?: 1} E${cont?.n ?: 1}"
-                BigButton(label, accent, Modifier.fillMaxWidth(), IPlay) {
-                    play(a, cont?.s ?: 1, cont?.n ?: 1, cont?.t ?: -1, audio)
-                }
-                Spacer(Modifier.height(8.dp))
-                BigButton(if (inList) "Salvo na minha lista" else "Minha lista", S2, Modifier.fillMaxWidth(), if (inList) ICheck else IPlus) {
-                    Store.toggleList(a.name)
-                }
-                if (cont != null) BigButton("Tirar do Continuar assistindo", S2, Modifier.fillMaxWidth().padding(top = 8.dp)) { Store.remove(a.name) }
-                if (a.overview.isNotEmpty()) Text(
-                    a.overview, color = Color(0xFFD0D0D0), fontSize = 13.sp, lineHeight = 19.sp,
-                    maxLines = if (full) 40 else 3, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 12.dp).clickable { full = !full }
-                )
-            }
-        }
-        if (!a.movie) {
+    val liked = remember(version, a) { a.name in Store.likes() }
+    var newest by rememberSaveable(a.name) { mutableStateOf(false) }
+    val resume = { play(a, cont?.s ?: 1, cont?.n ?: 1, cont?.t ?: -1, audio) }
+    val height = (LocalConfiguration.current.screenWidthDp * 1.15f).dp
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize()) {
             item {
-                Title("Episódios")
-                BigButton("Temporada $season" + (if (audio.isEmpty()) "" else " · $audio") + "  ▾", S2, Modifier.padding(start = 14.dp, bottom = 6.dp)) { picking = true }
-            }
-            val list = episodes
-            when {
-                list == null -> item { Box(Modifier.fillMaxWidth().padding(20.dp), Alignment.Center) { CircularProgressIndicator(color = accent) } }
-                list.isEmpty() -> item { Text("Não achei os episódios desta temporada.", color = GRAY, modifier = Modifier.padding(14.dp)) }
-                else -> items(list, key = { it.number }) { e ->
+                Box(Modifier.fillMaxWidth().height(height)) {
+                    Picture(img(a.poster.ifEmpty { a.backdrop }, "w780"), Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x88000000), 0.2f to Color.Transparent, 0.62f to Color.Transparent, 1f to BG)))
                     Row(
-                        Modifier.fillMaxWidth().clickable { play(a, season, e.number, -1, audio) }.padding(horizontal = 14.dp, vertical = 6.dp),
+                        Modifier.align(Alignment.BottomStart).padding(start = 18.dp).clip(CircleShape).background(accent)
+                            .clickable { resume() }.padding(horizontal = 22.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(Modifier.fillMaxWidth(0.38f).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(S2)) {
-                            Picture(img(e.image.ifEmpty { a.backdrop }, "w300"), Modifier.fillMaxSize())
-                            if ("${a.name}::$season::${e.number}" in seen)
-                                Text("✓", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(accent).padding(horizontal = 5.dp))
-                        }
-                        Text(
-                            "S$season:E${e.number} – ${e.title.ifEmpty { "Episódio ${e.number}" }}", color = Color.White, fontSize = 13.sp,
-                            maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp).weight(1f)
-                        )
+                        Icon(IPlay, null, tint = Color.White, modifier = Modifier.padding(end = 8.dp).size(18.dp))
+                        Text(if (cont != null) "Continuar" else "Assistir", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
+            item {
+                Column(Modifier.padding(horizontal = 18.dp)) {
+                    Text(a.name, color = Color.White, fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 12.dp))
+                    val info = listOf(a.genres.filter { it != "Animação" }.take(3).joinToString(", "), a.year).filter { it.isNotEmpty() }.joinToString(" • ")
+                    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (a.rating > 0) Text(
+                            "★ %.1f".format(a.rating), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(end = 8.dp).clip(RoundedCornerShape(6.dp)).background(S3).padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                        Text(info, color = GRAY, fontSize = 14.sp)
+                    }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        Action(if (liked) IThumbFull else IThumb, if (liked) "Curtido" else "Curtir", liked) { Store.toggleLike(a.name) }
+                        Action(if (inList) IHeartFull else IHeart, if (inList) "Favoritado" else "Favoritar", inList) { Store.toggleList(a.name) }
+                    }
+                    if (a.overview.isNotEmpty()) Text(
+                        a.overview, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp,
+                        maxLines = if (full) 60 else 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { full = !full }
+                    )
+                }
+            }
+            if (!a.movie) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Selector("Temporada $season" + (if (audio.isEmpty()) "" else " · $audio"), IDown) { picking = true }
+                        Selector(if (newest) "Recentes" else "Antigos", ISort) { newest = !newest }
+                    }
+                }
+                val list = episodes?.let { if (newest) it.asReversed() else it }
+                when {
+                    list == null -> item { Box(Modifier.fillMaxWidth().padding(20.dp), Alignment.Center) { CircularProgressIndicator(color = accent) } }
+                    list.isEmpty() -> item { Text("Não achei os episódios desta temporada.", color = GRAY, modifier = Modifier.padding(18.dp)) }
+                    else -> items(list, key = { it.number }) { e ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { play(a, season, e.number, -1, audio) }.padding(horizontal = 18.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val done = "${a.name}::$season::${e.number}" in seen
+                            Box(Modifier.fillMaxWidth(0.34f).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(S2)) {
+                                Picture(img(e.image.ifEmpty { a.backdrop }, "w300"), Modifier.fillMaxSize())
+                                if (done) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(accent))
+                            }
+                            Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                                Text(
+                                    "${e.number}. ${e.title.ifEmpty { "Episódio ${e.number}" }}", color = Color.White, fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis
+                                )
+                                if (e.minutes > 0) Text("${e.minutes} minutos", color = GRAY, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            if (suggestions.isNotEmpty()) item { PosterRow("Talvez você goste", suggestions, open) }
+            item { Spacer(Modifier.height(30.dp)) }
         }
-        if (suggestions.isNotEmpty()) item { PosterRow("Sugestões", suggestions, open) }
-        item { Spacer(Modifier.height(30.dp)) }
+        RoundIcon(IBack, Modifier.padding(12.dp), size = 42, onClick = back)
+        RoundIcon(IShare, Modifier.align(Alignment.TopEnd).padding(12.dp), size = 42) {
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Assista ${a.name} no Capybara Animes!")
+            ctx.startActivity(Intent.createChooser(send, null))
+        }
     }
 
-    if (picking) ModalBottomSheet(onDismissRequest = { picking = false }, containerColor = S1) {
+    if (picking) ModalBottomSheet(onDismissRequest = { picking = false }, containerColor = BG) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Selecione a temporada", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+            RoundIcon(IClose, bg = Color.Transparent) { picking = false }
+        }
         LazyColumn(Modifier.padding(bottom = 24.dp)) {
-            item { Title("Selecione a temporada") }
             items((1..seasons).flatMap { s -> listOf(s to "Legendado", s to "Dublado") }) { (s, type) ->
-                Text(
-                    "($type) Temporada $s", color = if (s == season && audio == type) accent else Color.White, fontSize = 15.sp,
-                    modifier = Modifier.fillMaxWidth().clickable { season = s; audio = type; picking = false }.padding(horizontal = 18.dp, vertical = 14.dp)
-                )
+                val on = s == season && audio == type
+                Row(
+                    Modifier.padding(horizontal = 18.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        .background(if (on) accent else S2).clickable { season = s; audio = type; picking = false }.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text((if (type == "Dublado") "(Dublado) " else "") + "Temporada $s", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (type == "Dublado") Text(
+                        "DUBLADO", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(S3).padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun Chip(text: String, color: Color = Color.White) = Text(
-    text, color = color, fontSize = 11.sp,
-    modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(S3).padding(horizontal = 8.dp, vertical = 4.dp)
-)
+private fun Action(icon: ImageVector, text: String, on: Boolean, click: () -> Unit) {
+    Column(Modifier.clickable(onClick = click).padding(horizontal = 18.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, tint = if (on) accent else Color.White, modifier = Modifier.size(28.dp))
+        Text(text, color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+@Composable
+private fun Selector(text: String, icon: ImageVector, click: () -> Unit) {
+    Row(Modifier.clip(RoundedCornerShape(10.dp)).background(S2).clickable(onClick = click).padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Icon(icon, null, tint = Color.White, modifier = Modifier.padding(start = 10.dp).size(18.dp))
+    }
+}
