@@ -11,8 +11,8 @@ android {
         applicationId = "com.capybara.animes.nativo"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3"
     }
     // versão "release" abre bem mais rápido que a de depuração; assina com a mesma chave de sempre
     buildTypes {

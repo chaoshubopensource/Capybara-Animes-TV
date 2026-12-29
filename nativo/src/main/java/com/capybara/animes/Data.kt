@@ -14,20 +14,21 @@ import java.util.UUID
 
 data class Anime(
     val name: String, val tmdb: Int, val movie: Boolean, val poster: String, val backdrop: String,
-    val overview: String, val year: String, val genres: List<String>, val rating: Double, val seasons: Int
+    val overview: String, val year: String, val genres: List<String>, val rating: Double, val seasons: Int,
+    var afId: String = "", var alt: List<String> = emptyList()
 ) {
-    /** nome já preparado pra busca: calculado uma vez, fora da tela */
-    val key: String = plain(name)
+    /** nomes já preparados pra busca: calculados uma vez só */
+    val titles: List<String> by lazy { (listOf(name) + alt).map(::loose).filter { it.isNotEmpty() }.distinct() }
 }
 
-class Library(val all: List<Anime>, val rows: List<Pair<String, List<Anime>>>, val hero: Anime?, val best: List<Anime>)
-
-private val POPULAR = listOf(
-    "Attack on Titan", "Demon Slayer", "Jujutsu Kaisen", "Frieren", "Death Note", "Hunter x Hunter", "Naruto",
-    "One Piece", "Solo Leveling", "Dandadan", "Fullmetal Alchemist", "Steins;Gate", "Chainsaw Man", "Spy x Family"
-)
+class Library(val all: List<Anime>) {
+    val byName: Map<String, Anime> = HashMap<String, Anime>().also { m -> all.forEach { m.putIfAbsent(it.name, it) } }
+    val lists = HashMap<String, List<Anime>>()
+    var rows: List<Pair<String, List<Anime>>> = emptyList()
+}
 
 private val MARKS = Regex("\\p{Mn}+")
+private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
 data class Episode(val number: Int, val title: String, val overview: String, val image: String)
 data class Source(val audio: String, val url: String, val sub: String)
 
@@ -39,7 +40,7 @@ private const val FB_PROJECT = "mochianimes-45813"
 
 fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD)
     .replace(MARKS, "").lowercase().trim()
-private fun loose(s: String) = plain(s).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+fun loose(s: String) = plain(s).replace(NOT_WORD, " ").trim()
 
 private fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
 private fun JSONArray?.objects(): List<JSONObject> =
@@ -66,27 +67,6 @@ private fun http(url: String, body: String? = null, type: String = "application/
 object Repo {
     @Volatile var library: Library? = null
 
-    /** Monta a tela inicial fora da thread da tela: era isso que travava o app. */
-    private fun build(list: List<Anime>): Library {
-        val popular = POPULAR.mapNotNull { n ->
-            val k = plain(n)
-            list.firstOrNull { it.key == k } ?: list.firstOrNull { it.key.startsWith(k) }
-        }.distinct()
-        val best = list.filter { it.poster.isNotEmpty() && it.rating <= 9.2 }.sortedByDescending { it.rating }
-        val good = best.filter { it.rating >= 7.5 }
-        fun genre(vararg g: String) = good.asSequence().filter { a -> !a.movie && a.genres.any { it in g } }.take(30).toList()
-        val rows = listOf(
-            "Populares" to popular,
-            "Ação e aventura" to genre("Action & Adventure", "Ação", "Aventura"),
-            "Comédia" to genre("Comédia"),
-            "Mistério e suspense" to genre("Mistério", "Thriller", "Crime"),
-            "Fantasia e ficção" to genre("Sci-Fi & Fantasy", "Fantasia", "Ficção científica"),
-            "Drama" to genre("Drama"),
-            "Filmes" to good.asSequence().filter { it.movie }.take(30).toList()
-        ).filter { it.second.isNotEmpty() }
-        return Library(list, rows, popular.randomOrNull() ?: list.firstOrNull(), best.take(60))
-    }
-
     private fun parse(json: String): List<Anime> = JSONObject(json).getJSONArray("animes").objects().map { o ->
         val g = o.optJSONArray("genres")
         Anime(
@@ -94,27 +74,243 @@ object Repo {
             o.str("overview"), o.str("year"), if (g == null) emptyList() else (0 until g.length()).map { g.getString(it) },
             o.optDouble("rating", 0.0), o.optInt("seasons", 1).coerceAtLeast(1)
         )
-    }.filter { it.name.isNotEmpty() && (it.genres.isEmpty() || "Animação" in it.genres) }
+    }.filter { a ->
+        a.name.isNotEmpty() && !nsfw(a.name) && (if (a.movie) "movie:" else "tv:") + a.tmdb !in NOT_ANIME &&
+            (a.genres.isEmpty() || "Animação" in a.genres)
+    }
+
+    private fun nsfw(n: String) = n.lowercase().let { l -> NSFW.any { it in l } }
+
+    private val HASH = Regex("/([a-zA-Z0-9]{20,})\\.(?:jpg|png|webp)")
+    private fun hashOf(u: String) = HASH.find(u)?.groupValues?.get(1)
+    private fun titlesOf(o: JSONObject): List<String> =
+        o.optJSONObject("titles")?.let { t -> t.keys().asSequence().map { t.str(it) }.filter { it.isNotEmpty() }.toList() } ?: emptyList()
+
+    /** Junta com o catálogo do AnimeFire, como o site: liga os iguais e acrescenta os que só existem lá. */
+    private fun merge(list: List<Anime>, af: List<JSONObject>): List<Anime> {
+        val byHash = HashMap<String, JSONObject>()
+        val byName = HashMap<String, JSONObject>()
+        af.forEach { c ->
+            hashOf(c.str("poster_src"))?.let { byHash.putIfAbsent(it, c) }
+            titlesOf(c).forEach { byName.putIfAbsent(plain(it), c) }
+        }
+        val used = HashSet<String>()
+        list.forEach { a ->
+            val hit = hashOf(a.poster)?.let { byHash[it] } ?: byName[plain(a.name)] ?: return@forEach
+            a.afId = hit.str("id"); a.alt = titlesOf(hit); used.add(a.afId)
+        }
+        val extra = af.filter { it.str("id") !in used }.map { c ->
+            val t = titlesOf(c)
+            Anime(
+                t.firstOrNull() ?: "Sem título", 0, false, c.str("poster_src"), c.str("poster_src"), "",
+                c.str("published_at").take(4), emptyList(), 0.0, 1, c.str("id"), t
+            )
+        }.filter { !nsfw(it.name) }
+        return list + extra
+    }
+
+    private fun build(list: List<Anime>): Library {
+        val lib = Library(list)
+        val idx = HashMap<String, Anime>()
+        val alt = HashMap<String, Anime>()
+        fun put(m: HashMap<String, Anime>, a: Anime, t: String) {
+            val k = loose(t).replace(" ", "") + if (a.movie) "|m" else ""
+            val o = m[k]
+            if (k.isNotEmpty() && (o == null || (o.tmdb == 0 && a.tmdb > 0))) m[k] = a
+        }
+        list.forEach { a -> if (a.poster.isNotEmpty()) { put(idx, a, a.name); a.alt.forEach { put(alt, a, it) } } }
+        fun rec(names: String, movie: Boolean): List<Anime> = names.split('|').mapNotNull { t ->
+            val k = loose(t).replace(" ", "")
+            if (movie) idx["$k|m"] ?: alt["$k|m"]
+            else idx[k] ?: alt[k] ?: search(list, t).firstOrNull { a ->
+                !a.movie && a.poster.isNotEmpty() && a.titles.any { it.replace(" ", "").startsWith(k) }
+            }
+        }.distinct()
+        RECS.forEach { (k, v) -> lib.lists[k] = rec(v, k == "filmes") }
+        lib.lists["escolar"] = rec(ESCOLAR, false)
+        lib.lists["terror"] = rec(TERROR, false)
+        val known = listOf("luta", "classicos", "isekai", "comedia", "romance", "suspense", "sombrio", "fantasia")
+            .flatMap { lib.lists[it].orEmpty() }.distinct()
+        fun mix(l: List<Anime>) = l.shuffled().take(15)
+        lib.rows = listOf(
+            "Em alta" to mix(known.filter { it.backdrop.isNotEmpty() }),
+            "Ação" to mix(lib.lists["luta"].orEmpty()), "Comédia" to mix(lib.lists["comedia"].orEmpty()),
+            "Romance" to mix(lib.lists["romance"].orEmpty()), "Fantasia" to mix(lib.lists["fantasia"].orEmpty()),
+            "Clássicos" to mix(lib.lists["classicos"].orEmpty())
+        ).filter { it.second.size >= 4 }
+        return lib
+    }
+
+    // ---- busca (mesmas regras do site) ----
+    private fun near(a: String, b: String): Boolean {
+        if (kotlin.math.abs(a.length - b.length) > 1) return false
+        var i = 0
+        while (i < a.length && i < b.length && a[i] == b[i]) i++
+        if (i == a.length && i == b.length) return true
+        fun cut(s: String, n: Int) = if (n >= s.length) "" else s.substring(n)
+        return cut(a, i + 1) == cut(b, i + 1) || cut(a, i + 1) == cut(b, i) || cut(a, i) == cut(b, i + 1) ||
+            (a.getOrNull(i) == b.getOrNull(i + 1) && a.getOrNull(i + 1) == b.getOrNull(i) && cut(a, i + 2) == cut(b, i + 2))
+    }
+
+    private val akaList by lazy { AKA.map { g -> g.split('|').map(::loose) } }
+
+    fun search(list: List<Anime>, query: String): List<Anime> {
+        val q = loose(query)
+        if (q.isEmpty()) return emptyList()
+        val qc = q.replace(" ", "")
+        val qw = q.split(' ')
+        val targets = akaList.filter { g -> g.any { v -> v == q || v.replace(" ", "") == qc || (qc.length >= 4 && v.startsWith(q)) } }
+            .flatten().filter { it.length > 3 }.map { " $it " }
+        val out = ArrayList<Pair<Anime, Int>>()
+        for (a in list) {
+            var score = 0
+            for (t in a.titles) {
+                val c = t.replace(" ", "")
+                var v = when {
+                    t == q || c == qc -> 100
+                    t.startsWith(q) || c.startsWith(qc) -> 90
+                    qc.length >= 2 && " $t".contains(" $q") -> 80
+                    qc.length >= 3 && c.contains(qc) -> 70
+                    qw.size > 1 && t.split(' ').let { w -> qw.all { p -> w.any { it.startsWith(p) } } } -> 65
+                    qc.length >= 2 && t.split(' ').joinToString("") { it.take(1) } == qc -> 60
+                    qc.length >= 4 && t.split(' ').let { w ->
+                        qw.all { p -> w.any { if (p.length < 4) it.startsWith(p) else near(p, it) || near(p, it.take(p.length)) } }
+                    } -> 40
+                    else -> 0
+                }
+                if (targets.isNotEmpty() && targets.any { " $t ".contains(it) }) v = maxOf(v, 95)
+                score = maxOf(score, v)
+            }
+            if (score > 0) out.add(a to score)
+        }
+        return out.sortedWith(
+            compareByDescending<Pair<Anime, Int>> { it.second }.thenByDescending { it.first.rating }.thenBy { it.first.name.length }
+        ).map { it.first }
+    }
+
+    private fun asset(ctx: Context, name: String) = ctx.assets.open(name).bufferedReader().use { it.readText() }
 
     /** Abre com a cópia salva (ou a que veio dentro do app) e atualiza por trás. */
-    suspend fun load(ctx: Context, onReady: (Library) -> Unit) = withContext(Dispatchers.IO) {
-        val file = File(ctx.filesDir, "catalogo.json")
-        if (library == null) {
-            val local = runCatching { parse(file.readText()) }.getOrNull()
-                ?: runCatching { parse(ctx.assets.open("catalogo.json").bufferedReader().use { it.readText() }) }.getOrNull()
-            if (!local.isNullOrEmpty()) library = build(local)
-        }
-        library?.let(onReady)
-        val fresh = !file.exists() || System.currentTimeMillis() - file.lastModified() > 6 * 3600_000L
-        if (fresh || library == null) {
-            val text = http(LIB + "biblioteca_completa.json")
-            val list = parse(text)
-            file.writeText(text)
-            // com a tela já aberta, a novidade entra na próxima vez (não troca tudo no meio do uso)
-            if (library == null) {
-                build(list).let { library = it; onReady(it) }
+    suspend fun load(ctx: Context, onReady: (Library) -> Unit) {
+        withContext(Dispatchers.IO) {
+            val file = File(ctx.filesDir, "catalogo.json")
+            val afFile = File(ctx.filesDir, "animefire.json")
+            fun read(f: File) = runCatching { f.readText() }.getOrNull() ?: asset(ctx, f.name)
+            fun afParse() = runCatching { JSONObject(read(afFile)).optJSONArray("animes").objects() }
+                .getOrDefault(emptyList()).also { if (it.isNotEmpty()) afList = it }
+            if (library == null) runCatching {
+                val l = merge(parse(read(file)), afParse())
+                if (l.isNotEmpty()) library = build(l)
+            }
+            library?.let { withContext(Dispatchers.Main) { onReady(it) } }
+            val stale = !file.exists() || System.currentTimeMillis() - file.lastModified() > 6 * 3600_000L
+            if (stale || library == null) runCatching {
+                runCatching { http(LIB + "biblioteca_animefire%20(1).json").also { afFile.writeText(it) } }
+                val text = http(LIB + "biblioteca_completa.json")
+                val l = parse(text)
+                file.writeText(text)
+                // com a tela já aberta, a novidade entra na próxima vez
+                if (library == null) {
+                    val lib = build(merge(l, afParse()))
+                    library = lib
+                    withContext(Dispatchers.Main) { onReady(lib) }
+                }
             }
         }
+    }
+
+    // ---- logos (lista pronta + TMDB, como no site) ----
+    private var logoList: Map<String, String>? = null
+    private val logoMemory = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    suspend fun logo(ctx: Context, a: Anime): String = withContext(Dispatchers.IO) {
+        logoMemory[a.name]?.let { return@withContext it }
+        val prefs = ctx.getSharedPreferences("logos", Context.MODE_PRIVATE)
+        prefs.getString(a.name, null)?.let { logoMemory[a.name] = it; return@withContext it }
+        val known = synchronized(logoMemory) {
+            logoList ?: runCatching {
+                JSONObject(http(LIB + "logo%20url.txt")).optJSONArray("animes").objects()
+                    .associate { it.str("name").lowercase() to it.str("logo_url") }
+            }.getOrNull()?.also { logoList = it }
+        }
+        var url = known?.get(a.name.lowercase()).orEmpty()
+        if (url.isEmpty() && a.tmdb > 0) url = runCatching {
+            val kind = if (a.movie) "movie" else "tv"
+            val logos = JSONObject(http("https://api.themoviedb.org/3/$kind/${a.tmdb}/images?api_key=$TMDB_KEY&include_image_language=pt,en,ja,null"))
+                .optJSONArray("logos").objects()
+            fun rank(l: JSONObject) = listOf("pt", "en", "ja").indexOf(l.str("iso_639_1")).let { if (it < 0) 3 else it }
+            logos.sortedWith(compareBy<JSONObject> { rank(it) }.thenByDescending { it.optDouble("vote_average", 0.0) })
+                .firstOrNull()?.let { "https://image.tmdb.org/t/p/w300" + it.str("file_path") }.orEmpty()
+        }.getOrElse { return@withContext "" }
+        logoMemory[a.name] = url
+        if (url.isNotEmpty()) prefs.edit().putString(a.name, url).apply()
+        url
+    }
+
+    // ---- quais animes têm link cadastrado ("Melhor qualidade" e "Dublado") ----
+    /** devolve (nomes com link, nomes com dublado), já normalizados */
+    suspend fun manual(ctx: Context): Pair<Set<String>, Set<String>> = withContext(Dispatchers.IO) {
+        val prefs = ctx.getSharedPreferences("capy", Context.MODE_PRIVATE)
+        val names = HashSet<String>()
+        val dubbed = HashSet<String>()
+        var page = ""
+        val ok = runCatching {
+            do {
+                val r = JSONObject(
+                    http(
+                        "https://firestore.googleapis.com/v1/projects/$FB_PROJECT/databases/(default)/documents/overrides?pageSize=300" +
+                            if (page.isEmpty()) "" else "&pageToken=${Uri.encode(page)}", token = idToken(ctx)
+                    )
+                )
+                r.optJSONArray("documents").objects().forEach { d ->
+                    val f = d.optJSONObject("fields") ?: return@forEach
+                    val list = f.optJSONObject("list")?.let { value(it) } as? JSONArray
+                    if (list == null || list.length() == 0) return@forEach
+                    val key = f.optJSONObject("key")?.str("stringValue").orEmpty().ifEmpty { Uri.decode(d.str("name").substringAfterLast('/')) }
+                    val n = plain(key.substringBefore("::")).replace(Regex("\\s+"), " ")
+                    names.add(n)
+                    if (list.objects().any { it.str("audio").contains("dublado", true) }) dubbed.add(n)
+                }
+                page = r.str("nextPageToken")
+            } while (page.isNotEmpty())
+        }.isSuccess
+        if (ok) prefs.edit().putStringSet("manual", names).putStringSet("dub", dubbed).apply()
+        if (ok) names to dubbed
+        else prefs.getStringSet("manual", emptySet()).orEmpty().toSet() to prefs.getStringSet("dub", emptySet()).orEmpty().toSet()
+    }
+
+    // ---- pular abertura / encerramento (AniSkip) ----
+    class Skip(val type: String, val start: Double, val end: Double)
+
+    suspend fun skips(a: Anime, season: Int, number: Int): List<Skip> = withContext(Dispatchers.IO) {
+        // no AniList cada temporada é um título; da 2ª em diante o número não bate, então só a 1ª
+        if (a.movie || season != 1) return@withContext emptyList()
+        runCatching {
+            val query = "query($" + "s:String){Page(perPage:5){media(search:$" + "s,type:ANIME,sort:SEARCH_MATCH){idMal format}}}"
+            var id = 0
+            for (t in (a.alt + a.name).take(3)) {
+                val body = JSONObject().put("query", query).put("variables", JSONObject().put("s", t)).toString()
+                val media = JSONObject(http("https://graphql.anilist.co", body)).getJSONObject("data")
+                    .getJSONObject("Page").optJSONArray("media").objects()
+                id = media.firstOrNull { it.optInt("idMal") > 0 && it.str("format") in listOf("TV", "TV_SHORT", "ONA") }?.optInt("idMal") ?: 0
+                if (id > 0) break
+            }
+            if (id == 0) return@withContext emptyList()
+            JSONObject(http("https://api.aniskip.com/v2/skip-times/$id/$number?types[]=op&types[]=ed&types[]=recap&episodeLength=0"))
+                .optJSONArray("results").objects().map {
+                    val i = it.getJSONObject("interval")
+                    Skip(it.str("skipType"), i.getDouble("startTime"), i.getDouble("endTime"))
+                }
+        }.getOrDefault(emptyList())
+    }
+
+    /** imagem do episódio pro "Continuar assistindo": TMDB/AnimeFire, depois a do próprio servidor do link */
+    suspend fun episodeImage(ctx: Context, a: Anime, season: Int, number: Int): String = withContext(Dispatchers.IO) {
+        val own = runCatching { episodes(a, season).firstOrNull { it.number == number }?.image }.getOrNull().orEmpty()
+        if (own.isNotEmpty()) return@withContext own
+        val rx = Regex("^(https://[^?]*anistream\\.biz[^?]*?)/videos/([0-9a-f-]{32,36})/", RegexOption.IGNORE_CASE)
+        runCatching { saved(ctx, a, season, number).firstNotNullOfOrNull { rx.find(it.url) } }.getOrNull()
+            ?.let { "${it.groupValues[1]}/Items/${it.groupValues[2].replace("-", "")}/Images/Primary?fillWidth=500&quality=80" }.orEmpty()
     }
 
     private val episodeCache = HashMap<String, List<Episode>>()
@@ -147,21 +343,22 @@ object Repo {
     private fun af(path: String) = JSONObject(http("$AF_WORKER/?path=${Uri.encode(path)}")).getJSONObject("data")
 
     private fun afId(a: Anime): String? {
+        if (a.afId.isNotEmpty()) return a.afId
         val list = afList ?: JSONObject(http(LIB + "biblioteca_animefire%20(1).json"))
             .optJSONArray("animes").objects().also { afList = it }
-        val hash = Regex("/([a-zA-Z0-9]{20,})\\.(?:jpg|png|webp)")
-        val h = hash.find(a.poster)?.groupValues?.get(1)
-        fun titles(o: JSONObject) = o.optJSONObject("titles")?.let { t -> t.keys().asSequence().map { plain(t.str(it)) }.toList() } ?: emptyList()
         val n = plain(a.name)
-        val hit = (if (h != null) list.firstOrNull { hash.find(it.str("poster_src"))?.groupValues?.get(1) == h } else null)
-            ?: list.firstOrNull { n in titles(it) }
-            ?: list.firstOrNull { o -> titles(o).any { loose(it) == loose(n) } }
+        val hit = list.firstOrNull { o -> titlesOf(o).any { plain(it) == n } }
+            ?: list.firstOrNull { o -> titlesOf(o).any { loose(it) == loose(n) } }
         return hit?.str("id")
     }
 
     private fun afEpisodes(a: Anime): List<JSONObject> {
         val id = afId(a) ?: return emptyList()
         return af("/anime/$id?v=3").optJSONArray("episodes").objects()
+    }
+
+    suspend fun afSeasons(a: Anime): Int = withContext(Dispatchers.IO) {
+        runCatching { afEpisodes(a).maxOfOrNull { it.optInt("season", 1) } ?: 1 }.getOrDefault(1)
     }
 
     private fun afSources(a: Anime, season: Int, number: Int): List<Source> {

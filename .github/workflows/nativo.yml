@@ -26,6 +26,7 @@ jobs:
         run: |
           mkdir -p nativo/src/main/assets
           curl -fsSL https://raw.githubusercontent.com/chaoshubopensource/bibliotecadeanimes/refs/heads/main/biblioteca_completa.json -o nativo/src/main/assets/catalogo.json
+          curl -fsSL "https://raw.githubusercontent.com/chaoshubopensource/bibliotecadeanimes/refs/heads/main/biblioteca_animefire%20(1).json" -o nativo/src/main/assets/animefire.json
       - name: Build
         run: |
           set -o pipefail
