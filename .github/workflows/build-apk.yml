@@ -3,10 +3,11 @@ name: Build APK
 on:
   push:
     branches: [ "main" ]
+    paths: [ "app/**", "*.gradle.kts", "gradle.properties", ".github/workflows/build-apk.yml" ]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -26,6 +27,10 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      # mesma chave de assinatura entre uma versão e outra, pra atualizar sem desinstalar
+      - uses: actions/cache@v4
+        with: { path: ~/.android/debug.keystore, key: capy-debug-key-v1 }
+
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
 
@@ -36,3 +41,12 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      # link público e fixo, sem zip (é o que vira o código do Downloader)
+      - name: Publicar na Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk CapybaraTV.apk
+          gh release view tv >/dev/null 2>&1 || gh release create tv --title "Capybara Animes TV" --notes "APK para TV" --target "$GITHUB_SHA"
+          gh release upload tv CapybaraTV.apk --clobber
