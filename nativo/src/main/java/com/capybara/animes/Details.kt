@@ -56,6 +56,7 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
     val inList = remember(version, a) { a.name in Store.list() }
     var season by rememberSaveable(a.name) { mutableIntStateOf(cont?.s ?: 1) }
     var audio by rememberSaveable(a.name) { mutableStateOf("") }
+    var talk by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var picking by remember { mutableStateOf(false) }
     var full by remember { mutableStateOf(false) }
     val seasons by produceState(a.seasons, a.name) {
@@ -105,6 +106,7 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
                         Text(info, color = GRAY, fontSize = 14.sp)
                     }
                     Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        Action(IChat, "Comentários", false) { talk = Triple(thAnime(a), "Comentários", a.name) }
                         Action(if (liked) IThumbFull else IThumb, if (liked) "Curtido" else "Curtir", liked) { Store.toggleLike(a.name) }
                         Action(if (inList) IHeartFull else IHeart, if (inList) "Favoritado" else "Favoritar", inList) { Store.toggleList(a.name) }
                     }
@@ -142,6 +144,9 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
                                 )
                                 if (e.minutes > 0) Text("${e.minutes} minutos", color = GRAY, fontSize = 13.sp)
                             }
+                            Icon(IChat, "Comentários do episódio", tint = GRAY, modifier = Modifier.clickable {
+                                talk = Triple(thEpisode(a, season, e.number), a.name, "${e.number}. ${e.title}")
+                            }.padding(8.dp).size(24.dp))
                         }
                     }
                 }
@@ -155,6 +160,8 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
             ctx.startActivity(Intent.createChooser(send, null))
         }
     }
+
+    talk?.let { (thread, title, sub) -> Comments(thread, title, sub) { talk = null } }
 
     if (picking) ModalBottomSheet(onDismissRequest = { picking = false }, containerColor = BG) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {

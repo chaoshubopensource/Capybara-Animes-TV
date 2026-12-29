@@ -279,6 +279,74 @@ object Repo {
         else prefs.getStringSet("manual", emptySet()).orEmpty().toSet() to prefs.getStringSet("dub", emptySet()).orEmpty().toSet()
     }
 
+    // ---- comentários (mesmo banco do site) ----
+    private const val DOCS = "projects/$FB_PROJECT/databases/(default)/documents"
+
+    suspend fun uid(ctx: Context): String = withContext(Dispatchers.IO) {
+        val part = idToken(ctx).split('.')[1]
+        JSONObject(String(android.util.Base64.decode(part, android.util.Base64.URL_SAFE))).getString("user_id")
+    }
+
+    suspend fun comments(ctx: Context, thread: String): List<Comment> = withContext(Dispatchers.IO) {
+        val r = JSONObject(http("https://firestore.googleapis.com/v1/$DOCS/threads/$thread/comments?pageSize=100&orderBy=createdAt%20desc", token = idToken(ctx)))
+        r.optJSONArray("documents").objects().map { d ->
+            val f = d.getJSONObject("fields")
+            fun s(k: String) = f.optJSONObject(k)?.optString("stringValue").orEmpty()
+            val by = f.optJSONObject("likedBy")?.let { value(it) } as? JSONArray
+            val at = runCatching { java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US)
+                    .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                    .parse(f.getJSONObject("createdAt").getString("timestampValue"))!!.time }
+                .getOrDefault(System.currentTimeMillis())
+            Comment(
+                d.str("name").substringAfterLast('/'), s("text"), s("name"), s("avatar"), s("uid"), at,
+                f.optJSONObject("likes")?.optInt("integerValue") ?: 0,
+                if (by == null) emptyList() else (0 until by.length()).map { by.getString(it) }, s("parent")
+            )
+        }
+    }
+
+    private fun commit(ctx: Context, write: JSONObject) {
+        http("https://firestore.googleapis.com/v1/$DOCS:commit", JSONObject().put("writes", JSONArray().put(write)).toString(), token = idToken(ctx))
+    }
+
+    suspend fun comment(ctx: Context, thread: String, text: String, name: String, avatar: String, parent: String) {
+        val me = uid(ctx)
+        withContext(Dispatchers.IO) {
+            fun s(v: String) = JSONObject().put("stringValue", v)
+            val fields = JSONObject().put("text", s(text)).put("name", s(name)).put("avatar", s(avatar)).put("uid", s(me))
+                .put("likes", JSONObject().put("integerValue", "0"))
+                .put("likedBy", JSONObject().put("arrayValue", JSONObject()))
+            if (parent.isNotEmpty()) fields.put("parent", s(parent))
+            val id = UUID.randomUUID().toString().replace("-", "").take(20)
+            commit(
+                ctx, JSONObject()
+                    .put("update", JSONObject().put("name", "$DOCS/threads/$thread/comments/$id").put("fields", fields))
+                    .put("updateTransforms", JSONArray().put(JSONObject().put("fieldPath", "createdAt").put("setToServerValue", "REQUEST_TIME")))
+                    .put("currentDocument", JSONObject().put("exists", false))
+            )
+        }
+    }
+
+    suspend fun like(ctx: Context, thread: String, id: String, on: Boolean) {
+        val me = uid(ctx)
+        withContext(Dispatchers.IO) {
+            val who = JSONObject().put("values", JSONArray().put(JSONObject().put("stringValue", me)))
+            commit(
+                ctx, JSONObject().put(
+                    "transform", JSONObject().put("document", "$DOCS/threads/$thread/comments/$id").put(
+                        "fieldTransforms", JSONArray()
+                            .put(JSONObject().put("fieldPath", "likes").put("increment", JSONObject().put("integerValue", if (on) "1" else "-1")))
+                            .put(JSONObject().put("fieldPath", "likedBy").put(if (on) "appendMissingElements" else "removeAllFromArray", who))
+                    )
+                )
+            )
+        }
+    }
+
+    suspend fun deleteComment(ctx: Context, thread: String, id: String) = withContext(Dispatchers.IO) {
+        commit(ctx, JSONObject().put("delete", "$DOCS/threads/$thread/comments/$id"))
+    }
+
     // ---- legenda .ass ----
     private val subCache = HashMap<String, String>()
     private val DIALOGUE_TAGS = Regex("\\{[^}]*\\}|\\\\[Nnh]")

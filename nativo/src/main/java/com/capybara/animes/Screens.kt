@@ -311,7 +311,7 @@ private fun Wide(a: Anime, modifier: Modifier, open: (Anime) -> Unit) {
     val ctx = LocalContext.current
     val logo by produceState("", a.name) { value = Repo.logo(ctx, a) }
     Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(S2).clickable { open(a) }) {
-        Picture(img(a.backdrop, "w780"), Modifier.fillMaxSize())
+        Picture(img(a.backdrop, "w500"), Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color(0xCC000000))))
         if (logo.isNotEmpty()) Box(Modifier.align(Alignment.BottomStart).padding(10.dp).fillMaxWidth(0.55f).fillMaxHeight(0.4f)) {
             AsyncImage(logo, a.name, Modifier.fillMaxSize(), alignment = Alignment.BottomStart, contentScale = ContentScale.Fit)
@@ -476,7 +476,7 @@ private fun More(go: (String) -> Unit, switchProfile: () -> Unit) {
             Entry(IList, "Todos os animes", "O catálogo inteiro") { go("todos") }
         }
         Spacer(Modifier.weight(1f))
-        Text("BUILD 0.5 - Capivara", color = Color(0xFF555555), fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+        Text("BUILD 0.6 - Capivara", color = Color(0xFF555555), fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
 }
 
@@ -660,7 +660,7 @@ private fun Featured(a: Anime, play: Play, open: (Anime) -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(S1).clickable { open(a) }) {
         Box(Modifier.fillMaxWidth()) {
             Box(Modifier.padding(bottom = 24.dp).fillMaxWidth().aspectRatio(16f / 9f)) {
-                Picture(img(a.backdrop, "w780"), Modifier.fillMaxSize())
+                Picture(img(a.backdrop, "w500"), Modifier.fillMaxSize())
                 if (logo.isNotEmpty()) AsyncImage(
                     logo, a.name, Modifier.align(Alignment.BottomStart).padding(14.dp).size(160.dp, 60.dp),
                     alignment = Alignment.BottomStart, contentScale = ContentScale.Fit

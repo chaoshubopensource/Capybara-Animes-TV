@@ -14,6 +14,22 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
+        // imagens: muitos downloads ao mesmo tempo e tudo guardado no aparelho
+        coil.Coil.setImageLoader(
+            coil.ImageLoader.Builder(applicationContext)
+                .okHttpClient {
+                    okhttp3.OkHttpClient.Builder()
+                        .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 48; maxRequestsPerHost = 16 }).build()
+                }
+                .memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizePercent(0.3).build() }
+                .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("imagens")).maxSizeBytes(300L * 1024 * 1024).build() }
+                .respectCacheHeaders(false)
+                .components {
+                    if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory()) else add(coil.decode.GifDecoder.Factory())
+                }
+                .crossfade(150)
+                .build()
+        )
         window.statusBarColor = android.graphics.Color.parseColor("#111111")
         window.navigationBarColor = android.graphics.Color.parseColor("#111111")
         setContent {
