@@ -21,13 +21,20 @@ jobs:
       # mesma chave de assinatura entre uma versão e outra, pra atualizar sem desinstalar
       - uses: actions/cache@v4
         with: { path: ~/.android/debug.keystore, key: capy-debug-key-v1 }
+      # a biblioteca vai dentro do app: a primeira abertura não depende do download
+      - name: Biblioteca
+        run: |
+          mkdir -p nativo/src/main/assets
+          curl -fsSL https://raw.githubusercontent.com/chaoshubopensource/bibliotecadeanimes/refs/heads/main/biblioteca_completa.json -o nativo/src/main/assets/catalogo.json
       - name: Build
         run: |
           set -o pipefail
-          gradle --no-daemon :nativo:assembleDebug 2>&1 | tee build.log || { grep -E '^e:|What went wrong|^> |error:' build.log | head -9 | sed 's/^/::error::/'; exit 1; }
-      - uses: actions/upload-artifact@v4
+          gradle --no-daemon :nativo:assembleRelease 2>&1 | tee build.log || { grep -E '^e:|What went wrong|^> |error:|R8:' build.log | head -9 | sed 's/^/::error::/'; exit 1; }
+          cp nativo/build/outputs/apk/release/nativo-release.apk CapybaraAnimes.apk
+      # entrega o .apk direto, sem zip
+      - uses: actions/upload-artifact@v7
         with:
-          name: Capybara-Animes-Celular-APK
-          path: nativo/build/outputs/apk/debug/nativo-debug.apk
+          path: CapybaraAnimes.apk
+          archive: false
           if-no-files-found: error
           retention-days: 30

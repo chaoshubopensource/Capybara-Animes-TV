@@ -15,7 +15,19 @@ import java.util.UUID
 data class Anime(
     val name: String, val tmdb: Int, val movie: Boolean, val poster: String, val backdrop: String,
     val overview: String, val year: String, val genres: List<String>, val rating: Double, val seasons: Int
+) {
+    /** nome já preparado pra busca: calculado uma vez, fora da tela */
+    val key: String = plain(name)
+}
+
+class Library(val all: List<Anime>, val rows: List<Pair<String, List<Anime>>>, val hero: Anime?, val best: List<Anime>)
+
+private val POPULAR = listOf(
+    "Attack on Titan", "Demon Slayer", "Jujutsu Kaisen", "Frieren", "Death Note", "Hunter x Hunter", "Naruto",
+    "One Piece", "Solo Leveling", "Dandadan", "Fullmetal Alchemist", "Steins;Gate", "Chainsaw Man", "Spy x Family"
 )
+
+private val MARKS = Regex("\\p{Mn}+")
 data class Episode(val number: Int, val title: String, val overview: String, val image: String)
 data class Source(val audio: String, val url: String, val sub: String)
 
@@ -26,7 +38,7 @@ private const val FB_KEY = "AIzaSyDOgirL-EZqUt-2yKp_SiI96YkGXi5qtmA"
 private const val FB_PROJECT = "mochianimes-45813"
 
 fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD)
-    .replace(Regex("\\p{Mn}+"), "").lowercase().trim()
+    .replace(MARKS, "").lowercase().trim()
 private fun loose(s: String) = plain(s).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
 private fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
@@ -52,7 +64,28 @@ private fun http(url: String, body: String? = null, type: String = "application/
 }
 
 object Repo {
-    @Volatile var catalog: List<Anime> = emptyList()
+    @Volatile var library: Library? = null
+
+    /** Monta a tela inicial fora da thread da tela: era isso que travava o app. */
+    private fun build(list: List<Anime>): Library {
+        val popular = POPULAR.mapNotNull { n ->
+            val k = plain(n)
+            list.firstOrNull { it.key == k } ?: list.firstOrNull { it.key.startsWith(k) }
+        }.distinct()
+        val best = list.filter { it.poster.isNotEmpty() && it.rating <= 9.2 }.sortedByDescending { it.rating }
+        val good = best.filter { it.rating >= 7.5 }
+        fun genre(vararg g: String) = good.asSequence().filter { a -> !a.movie && a.genres.any { it in g } }.take(30).toList()
+        val rows = listOf(
+            "Populares" to popular,
+            "Ação e aventura" to genre("Action & Adventure", "Ação", "Aventura"),
+            "Comédia" to genre("Comédia"),
+            "Mistério e suspense" to genre("Mistério", "Thriller", "Crime"),
+            "Fantasia e ficção" to genre("Sci-Fi & Fantasy", "Fantasia", "Ficção científica"),
+            "Drama" to genre("Drama"),
+            "Filmes" to good.asSequence().filter { it.movie }.take(30).toList()
+        ).filter { it.second.isNotEmpty() }
+        return Library(list, rows, popular.randomOrNull() ?: list.firstOrNull(), best.take(60))
+    }
 
     private fun parse(json: String): List<Anime> = JSONObject(json).getJSONArray("animes").objects().map { o ->
         val g = o.optJSONArray("genres")
@@ -63,17 +96,24 @@ object Repo {
         )
     }.filter { it.name.isNotEmpty() && (it.genres.isEmpty() || "Animação" in it.genres) }
 
-    /** Usa a cópia salva na hora e atualiza por trás. */
-    suspend fun load(ctx: Context, onReady: (List<Anime>) -> Unit) = withContext(Dispatchers.IO) {
+    /** Abre com a cópia salva (ou a que veio dentro do app) e atualiza por trás. */
+    suspend fun load(ctx: Context, onReady: (Library) -> Unit) = withContext(Dispatchers.IO) {
         val file = File(ctx.filesDir, "catalogo.json")
-        if (file.exists()) runCatching { parse(file.readText()) }.getOrNull()?.let { catalog = it; onReady(it) }
+        if (library == null) {
+            val local = runCatching { parse(file.readText()) }.getOrNull()
+                ?: runCatching { parse(ctx.assets.open("catalogo.json").bufferedReader().use { it.readText() }) }.getOrNull()
+            if (!local.isNullOrEmpty()) library = build(local)
+        }
+        library?.let(onReady)
         val fresh = !file.exists() || System.currentTimeMillis() - file.lastModified() > 6 * 3600_000L
-        if (fresh || catalog.isEmpty()) {
+        if (fresh || library == null) {
             val text = http(LIB + "biblioteca_completa.json")
             val list = parse(text)
             file.writeText(text)
-            catalog = list
-            onReady(list)
+            // com a tela já aberta, a novidade entra na próxima vez (não troca tudo no meio do uso)
+            if (library == null) {
+                build(list).let { library = it; onReady(it) }
+            }
         }
     }
 

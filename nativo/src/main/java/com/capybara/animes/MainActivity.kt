@@ -31,17 +31,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Bg = Color(0xFF0B0B0F)
 private val Card = Color(0xFF17171F)
 private val Red = Color(0xFFE50914)
 private val Muted = Color(0xFF9A9AA8)
-
-private val POPULAR = listOf(
-    "Attack on Titan", "Demon Slayer", "Jujutsu Kaisen", "Frieren", "Death Note", "Hunter x Hunter", "Naruto",
-    "One Piece", "Solo Leveling", "Dandadan", "Fullmetal Alchemist", "Steins;Gate", "Chainsaw Man", "Spy x Family"
-)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,7 +56,7 @@ class MainActivity : ComponentActivity() {
 private fun App() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var list by remember { mutableStateOf(Repo.catalog) }
+    var library by remember { mutableStateOf(Repo.library) }
     var error by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<Anime?>(null) }
     var search by remember { mutableStateOf(false) }
@@ -68,12 +65,13 @@ private fun App() {
 
     fun load() = scope.launch {
         error = false
-        runCatching { Repo.load(ctx.applicationContext) { list = it } }.onFailure { error = list.isEmpty() }
+        runCatching { Repo.load(ctx.applicationContext) { library = it } }.onFailure { error = library == null }
     }
     LaunchedEffect(Unit) { load() }
     BackHandler(open != null || search) { if (open != null) open = null else search = false }
 
-    if (list.isEmpty()) {
+    val lib = library
+    if (lib == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (error) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Não deu pra carregar a biblioteca.")
@@ -88,31 +86,16 @@ private fun App() {
         val a = open
         when {
             a != null -> Details(a) { open = null }
-            search -> Search(list, query, { query = it }) { open = it }
-            else -> Home(list, { search = true }) { open = it }
+            search -> Search(lib, query, { query = it }) { open = it }
+            else -> Home(lib, { search = true }) { open = it }
         }
     }
 }
 
 @Composable
-private fun Home(list: List<Anime>, onSearch: () -> Unit, onOpen: (Anime) -> Unit) {
-    val rows = remember(list) {
-        val popular = POPULAR.mapNotNull { n ->
-            list.firstOrNull { plain(it.name) == plain(n) } ?: list.firstOrNull { plain(it.name).startsWith(plain(n)) }
-        }.distinct()
-        val best = list.filter { it.poster.isNotEmpty() && it.rating in 7.5..9.2 }.sortedByDescending { it.rating }
-        fun genre(vararg g: String) = best.filter { a -> !a.movie && a.genres.any { it in g } }.take(30)
-        listOf(
-            "Populares" to popular,
-            "Ação e aventura" to genre("Action & Adventure", "Ação", "Aventura"),
-            "Comédia" to genre("Comédia"),
-            "Mistério e suspense" to genre("Mistério", "Thriller", "Crime"),
-            "Fantasia e ficção" to genre("Sci-Fi & Fantasy", "Fantasia", "Ficção científica"),
-            "Drama" to genre("Drama"),
-            "Filmes" to best.filter { it.movie }.take(30)
-        ).filter { it.second.isNotEmpty() }
-    }
-    val hero = rows.firstOrNull()?.second?.let { l -> remember(l) { l.random() } }
+private fun Home(lib: Library, onSearch: () -> Unit, onOpen: (Anime) -> Unit) {
+    val rows = lib.rows
+    val hero = lib.hero
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         if (hero != null) item {
             Box(Modifier.fillMaxWidth().height(430.dp).clickable { onOpen(hero) }) {
@@ -149,12 +132,12 @@ private fun Poster(a: Anime, modifier: Modifier, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Search(list: List<Anime>, query: String, onQuery: (String) -> Unit, onOpen: (Anime) -> Unit) {
-    val names = remember(list) { list.map { it to plain(it.name) } }
-    val found = remember(query, list) {
+private fun Search(lib: Library, query: String, onQuery: (String) -> Unit, onOpen: (Anime) -> Unit) {
+    val found by produceState(lib.best, query, lib) {
         val q = plain(query)
-        if (q.isEmpty()) list.sortedByDescending { if (it.rating <= 9.2) it.rating else 0.0 }.take(60)
-        else names.filter { it.second.contains(q) }.sortedBy { !it.second.startsWith(q) }.map { it.first }.take(90)
+        value = if (q.isEmpty()) lib.best else withContext(Dispatchers.Default) {
+            lib.all.filter { it.key.contains(q) }.sortedBy { !it.key.startsWith(q) }.take(90)
+        }
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         OutlinedTextField(
