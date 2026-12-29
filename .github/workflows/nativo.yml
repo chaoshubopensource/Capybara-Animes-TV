@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -39,3 +39,9 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 30
+      - name: Publicar na Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view cel >/dev/null 2>&1 || gh release create cel --title "Capybara Animes (celular)" --notes "APK para celular" --target "$GITHUB_SHA"
+          gh release upload cel CapybaraAnimes.apk --clobber
