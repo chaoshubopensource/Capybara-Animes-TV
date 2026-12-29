@@ -242,7 +242,7 @@ private fun Home(lib: Library, manual: Pair<Set<String>, Set<String>>, play: Pla
                 }
             }
         }
-        if (recent.isNotEmpty()) item { PosterRow("Recém adicionados", recent, open) }
+        if (recent.isNotEmpty()) item { PosterRow("Lançamentos recentes", recent, open) }
         if (history.isNotEmpty()) item { PosterRow("Seu histórico", history, open) }
         if (best.isNotEmpty()) item { PosterRow("Melhor qualidade", best, open) }
         if (featured != null) item {
