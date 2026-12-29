@@ -198,6 +198,7 @@ class PlayerActivity : ComponentActivity() {
         val next = after ?: return
         after = null
         player?.stop()
+        player?.clearMediaItems() // senão o tempo do episódio antigo seria salvo no novo
         season = next.first
         number = next.second
         position = 0L
