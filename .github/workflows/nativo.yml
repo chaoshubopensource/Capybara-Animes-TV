@@ -1,0 +1,33 @@
+name: APK Celular
+
+on:
+  push:
+    branches: [ "main" ]
+    paths: [ "nativo/**", ".github/workflows/nativo.yml" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      # mesma chave de assinatura entre uma versão e outra, pra atualizar sem desinstalar
+      - uses: actions/cache@v4
+        with: { path: ~/.android/debug.keystore, key: capy-debug-key-v1 }
+      - name: Build
+        run: |
+          set -o pipefail
+          gradle --no-daemon :nativo:assembleDebug 2>&1 | tee build.log || { grep -E '^e:|What went wrong|^> |error:' build.log | head -9 | sed 's/^/::error::/'; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Capybara-Animes-Celular-APK
+          path: nativo/build/outputs/apk/debug/nativo-debug.apk
+          if-no-files-found: error
+          retention-days: 30

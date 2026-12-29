@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "CapybaraAnimesTV"
 include(":app")
+include(":nativo")
