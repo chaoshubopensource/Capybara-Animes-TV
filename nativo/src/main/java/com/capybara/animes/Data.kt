@@ -333,6 +333,7 @@ object Repo {
             afEpisodes(a).filter { it.optInt("season", 1) == season }
                 .map { Episode(it.optInt("number"), it.str("title"), it.str("synopsis"), it.str("still_src")) }
         }.getOrDefault(emptyList())
+        list = list.distinctBy { it.number }
         if (list.isNotEmpty()) synchronized(episodeCache) { episodeCache[key] = list }
         list
     }

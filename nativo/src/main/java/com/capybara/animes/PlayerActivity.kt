@@ -70,7 +70,7 @@ class PlayerActivity : ComponentActivity() {
     private var number by mutableIntStateOf(1)
     private var message by mutableStateOf("")
     private var busy by mutableStateOf(true)
-    private var hasNext by mutableStateOf(false)
+    private var after by mutableStateOf<Pair<Int, Int>?>(null) // próxima (temporada, episódio)
     private var subOn by mutableStateOf(false)
     private var skips by mutableStateOf(emptyList<Repo.Skip>())
     private var position = 0L
@@ -104,7 +104,7 @@ class PlayerActivity : ComponentActivity() {
                     busy = state == Player.STATE_BUFFERING
                     if (state == Player.STATE_ENDED) {
                         save()
-                        if (hasNext) nextEpisode()
+                        nextEpisode()
                     }
                 }
                 override fun onPlayerError(error: PlaybackException) {
@@ -121,7 +121,7 @@ class PlayerActivity : ComponentActivity() {
         loading?.cancel()
         busy = true
         message = ""
-        hasNext = false
+        after = null
         skips = emptyList()
         // já entra no "Continuar assistindo", mesmo que o vídeo demore
         Store.put(Cont(a.name, season, number, (position / 1000).toInt(), 0))
@@ -135,7 +135,10 @@ class PlayerActivity : ComponentActivity() {
                 message = "Ainda não tem link pra este episódio."
             } else start()
             if (!a.movie) {
-                hasNext = runCatching { Repo.episodes(a, season).any { it.number > number } }.getOrDefault(false) || season < a.seasons
+                after = runCatching {
+                    Repo.episodes(a, season).firstOrNull { it.number > number }?.let { season to it.number }
+                        ?: Repo.episodes(a, season + 1).firstOrNull()?.let { season + 1 to it.number }
+                }.getOrNull()
                 skips = Repo.skips(a, season, number)
             }
         }
@@ -186,27 +189,19 @@ class PlayerActivity : ComponentActivity() {
         if (d > 300 && t > d - 90) {
             Store.markSeen(a.name, season, number)
             if (a.movie) return Store.remove(a.name)
-            if (hasNext) return Store.put(Cont(a.name, season, number + 1, 0, 0))
+            after?.let { return Store.put(Cont(a.name, it.first, it.second, 0, 0)) }
         }
         Store.put(Cont(a.name, season, number, t.toInt(), d.toInt()))
     }
 
     private fun nextEpisode() {
-        val a = anime ?: return
-        if (a.movie || !hasNext) return
-        hasNext = false
+        val next = after ?: return
+        after = null
         player?.stop()
-        busy = true
-        lifecycleScope.launch {
-            val after = Repo.episodes(a, season).firstOrNull { it.number > number }
-            if (after != null) number = after.number
-            else {
-                season++
-                number = Repo.episodes(a, season).firstOrNull()?.number ?: 1
-            }
-            position = 0L
-            load()
-        }
+        season = next.first
+        number = next.second
+        position = 0L
+        load()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -321,7 +316,7 @@ class PlayerActivity : ComponentActivity() {
                         Text("${clock(if (drag >= 0) (drag * total).toLong() else now)} / ${clock(total)}", color = Color.White, fontSize = 12.sp)
                         Spacer(Modifier.weight(1f))
                         Pill("Opções", Color(0x33FFFFFF), Color.White) { options = !options }
-                        if (hasNext) Pill("Próximo ▶", Color.White, Color.Black, Modifier.padding(start = 10.dp)) { save(); nextEpisode() }
+                        if (after != null) Pill("Próximo ▶", Color.White, Color.Black, Modifier.padding(start = 10.dp)) { save(); nextEpisode() }
                     }
                     Slider(
                         value = if (drag >= 0) drag else if (total > 0) (now.toFloat() / total).coerceIn(0f, 1f) else 0f,
