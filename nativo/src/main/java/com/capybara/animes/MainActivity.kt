@@ -12,10 +12,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
-        window.statusBarColor = android.graphics.Color.BLACK
-        window.navigationBarColor = android.graphics.Color.parseColor("#0A0A0A")
+        window.statusBarColor = android.graphics.Color.parseColor("#121212")
+        window.navigationBarColor = android.graphics.Color.parseColor("#121212")
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = accent, background = Color.Black, surface = S1, surfaceContainerLow = S1)) {
+            MaterialTheme(colorScheme = darkColorScheme(primary = accent, background = BG, surface = S1, surfaceContainerLow = S1)) {
                 App(::play)
             }
         }

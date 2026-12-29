@@ -73,7 +73,7 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
         item {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
                 Picture(img(a.backdrop.ifEmpty { a.poster }, "w780"), Modifier.fillMaxSize())
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black)))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to BG)))
                 RoundIcon(IBack, Modifier.padding(10.dp), onClick = back)
             }
         }

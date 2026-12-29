@@ -1,6 +1,14 @@
 package com.capybara.animes
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -96,9 +104,15 @@ fun App(play: Play) {
     }
     LaunchedEffect(Unit) { manual = runCatching { Repo.manual(ctx) }.getOrDefault(manual) }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    var splash by remember { mutableStateOf(!Store.chosen) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(1800)
+        splash = false
+    }
+    Box(Modifier.fillMaxSize().background(BG)) {
         val l = lib
         when {
+            splash -> Splash()
             picking -> Profiles { Store.me = it; Store.chosen = true; picking = false }
             l != null -> Main(l, manual, play) { picking = true }
             failed -> Column(Modifier.align(Alignment.Center).padding(30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -150,8 +164,8 @@ private fun Main(lib: Library, manual: Pair<Set<String>, Set<String>>, play: Pla
                 screen == "todos" -> "perfil"
                 else -> screen
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1C1C1C)))
-            Row(Modifier.fillMaxWidth().height(54.dp).background(Color(0xFF0A0A0A))) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF262626)))
+            Row(Modifier.fillMaxWidth().height(54.dp).background(BG)) {
                 listOf(
                     Triple("inicio", "Início", IHome), Triple("buscar", "Buscar", ISearch),
                     Triple("lista", "Minha lista", IList), Triple("perfil", "Perfil", IUser)
@@ -189,6 +203,7 @@ private fun Home(lib: Library, manual: Set<String>, play: Play, open: (Anime) ->
     val version = Store.version
     val cont = remember(version, lib) { Store.cont().mapNotNull { c -> lib.byName[c.name]?.let { c to it } } }
     val best = remember(manual, lib) { lib.all.filter { it.poster.isNotEmpty() && plain(it.name) in manual }.shuffled() }
+    val featured = remember(lib) { lib.rows.firstOrNull { it.first == "Em alta" }?.second.orEmpty().shuffled().take(5) }
     var removing by remember { mutableStateOf<String?>(null) }
     val screen = LocalConfiguration.current.screenWidthDp
     LazyColumn(Modifier.fillMaxSize()) {
@@ -202,6 +217,7 @@ private fun Home(lib: Library, manual: Set<String>, play: Play, open: (Anime) ->
                 Icon(ISearch, "Buscar", tint = Color.White, modifier = Modifier.clickable(onClick = search).padding(6.dp).size(22.dp))
             }
         }
+        if (featured.isNotEmpty()) item { Featured(featured, play, open) }
         if (cont.isNotEmpty()) item {
             Title("Continuar assistindo")
             LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -378,7 +394,7 @@ private fun ProfileTab(switchProfile: () -> Unit, all: () -> Unit) {
             }
         }
         Spacer(Modifier.weight(1f))
-        Text("app 0.3", color = Color(0xFF555555), fontSize = 11.sp)
+        Text("app 0.4", color = Color(0xFF555555), fontSize = 11.sp)
     }
 }
 
@@ -459,6 +475,63 @@ private fun Editor(p: Profile, done: () -> Unit) {
                 } else sure = true
             }
             Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun Splash() {
+    var shown by remember { mutableStateOf(false) }
+    val alpha by animateFloatAsState(if (shown) 1f else 0f, tween(600), label = "a")
+    val size by animateFloatAsState(if (shown) 1f else 0.7f, tween(700), label = "s")
+    LaunchedEffect(Unit) { shown = true }
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Image(painterResource(R.drawable.logo), null, Modifier.size(130.dp).scale(size).alpha(alpha))
+        Row(Modifier.padding(top = 14.dp).alpha(alpha)) {
+            Text("Capybara ", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Animes", color = accent, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+        }
+        CircularProgressIndicator(color = accent, strokeWidth = 3.dp, modifier = Modifier.padding(top = 36.dp).size(28.dp))
+    }
+}
+
+/** banners em destaque no topo, com a logo do anime */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Featured(list: List<Anime>, play: Play, open: (Anime) -> Unit) {
+    val pager = rememberPagerState { list.size }
+    LaunchedEffect(pager.settledPage) {
+        kotlinx.coroutines.delay(6000)
+        pager.animateScrollToPage((pager.currentPage + 1) % list.size)
+    }
+    HorizontalPager(pager, contentPadding = PaddingValues(horizontal = 14.dp), pageSpacing = 10.dp, verticalAlignment = Alignment.Top) { i ->
+        val a = list[i]
+        val ctx = LocalContext.current
+        val logo by produceState("", a.name) { value = Repo.logo(ctx, a) }
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(S2).clickable { open(a) }) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                Picture(img(a.backdrop, "w780"), Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color(0xCC1F1F1F))))
+                if (logo.isNotEmpty()) coil.compose.AsyncImage(
+                    logo, a.name, Modifier.align(Alignment.BottomStart).padding(12.dp).size(170.dp, 62.dp),
+                    alignment = Alignment.BottomStart, contentScale = ContentScale.Fit
+                )
+            }
+            Column(Modifier.padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(a.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val info = listOf(a.genres.firstOrNull { it != "Animação" }.orEmpty(), a.year).filter { it.isNotEmpty() }.joinToString(" - ")
+                        Text(info, color = GRAY, fontSize = 12.sp)
+                    }
+                    RoundIcon(IPlay, Modifier.padding(start = 8.dp), size = 44, bg = accent) {
+                        val c = Store.cont().firstOrNull { it.name == a.name }
+                        play(a, c?.s ?: 1, c?.n ?: 1, c?.t ?: -1, "")
+                    }
+                    RoundIcon(IInfo, Modifier.padding(start = 10.dp).border(1.dp, Color.White, CircleShape), size = 44, bg = Color.Transparent) { open(a) }
+                }
+                Text(a.overview, color = Color(0xFFD0D0D0), fontSize = 12.sp, lineHeight = 17.sp, minLines = 3, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+            }
         }
     }
 }

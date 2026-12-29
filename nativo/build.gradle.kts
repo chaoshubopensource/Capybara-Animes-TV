@@ -11,14 +11,15 @@ android {
         applicationId = "com.capybara.animes.nativo"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     // versão "release" abre bem mais rápido que a de depuração; assina com a mesma chave de sempre
     buildTypes {
         release {
             isMinifyEnabled = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -41,4 +42,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
+    // libass: legenda .ass de verdade (estilos, posições, karaokê)
+    implementation("io.github.peerless2012:ass-kt:0.2.2")
 }

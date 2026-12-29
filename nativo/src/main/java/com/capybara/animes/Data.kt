@@ -279,6 +279,50 @@ object Repo {
         else prefs.getStringSet("manual", emptySet()).orEmpty().toSet() to prefs.getStringSet("dub", emptySet()).orEmpty().toSet()
     }
 
+    // ---- legenda .ass ----
+    private val subCache = HashMap<String, String>()
+    private val DIALOGUE_TAGS = Regex("\\{[^}]*\\}|\\\\[Nnh]")
+
+    private fun isAss(t: String) = t.contains("[Script Info]")
+    private fun isFlat(t: String) = !t.contains("PlayResX", true) && Regex("(?m)^Style:").findAll(t).count() < 2
+    private fun lines(t: String): Set<String> = t.lineSequence().filter { it.startsWith("Dialogue:") }
+        .map { it.split(",", limit = 10).getOrElse(9) { "" }.replace(DIALOGUE_TAGS, " ").lowercase().replace(Regex("\\s+"), " ").trim() }
+        .filter { it.isNotEmpty() }.toHashSet()
+
+    /** legenda sem estilo ganha a cara da Crunchyroll */
+    private fun style(t: String): String {
+        val py = Regex("(?m)^PlayResY\\s*:\\s*(\\d+)").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 288
+        val k = py / 288.0
+        return t.replace(Regex("(?m)^Style:\\s*([^,]+),[^\r\n]*")) { m ->
+            "Style: ${m.groupValues[1]},Trebuchet MS,${(19 * k).toInt()},&H00FFFFFF,&H000000FF,&H00000000,&H80000000," +
+                "-1,0,0,0,100,100,0,0,1,${1.3 * k},${0.6 * k},2,${(16 * k).toInt()},${(16 * k).toInt()},${(16 * k).toInt()},1"
+        }
+    }
+
+    /** devolve o texto .ass (com estilo, se o servidor tiver) ou null se não existir */
+    suspend fun ass(url: String): String? = withContext(Dispatchers.IO) {
+        synchronized(subCache) { subCache[url] }?.let { return@withContext it }
+        val assUrl = url.replace(Regex("(/Subtitles/\\d+/(?:\\d+/)?Stream)\\.(?:vtt|srt)", RegexOption.IGNORE_CASE), "$1.ass")
+        var text = runCatching { http(assUrl) }.getOrNull()?.takeIf(::isAss) ?: return@withContext null
+        if (isFlat(text)) {
+            val m = Regex("^(.*/Subtitles/)(\\d+)(/(?:\\d+/)?Stream)\\.\\w+(\\?.*)?$", RegexOption.IGNORE_CASE).find(url)
+            val want = lines(text)
+            if (m != null && want.isNotEmpty()) for (i in 0..7) {
+                if (i.toString() == m.groupValues[2]) continue
+                val other = runCatching { http("${m.groupValues[1]}$i${m.groupValues[3]}.ass${m.groupValues[4]}") }.getOrNull() ?: continue
+                if (!isAss(other) || isFlat(other)) continue
+                val has = lines(other)
+                if (want.count { it in has } > want.size * 0.6) {
+                    text = other
+                    break
+                }
+            }
+            if (isFlat(text)) text = style(text)
+        }
+        synchronized(subCache) { subCache[url] = text }
+        text
+    }
+
     // ---- pular abertura / encerramento (AniSkip) ----
     class Skip(val type: String, val start: Double, val end: Double)
 

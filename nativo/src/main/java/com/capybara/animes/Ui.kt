@@ -40,9 +40,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 
-val S1 = Color(0xFF0E0E0E)
-val S2 = Color(0xFF161616)
-val S3 = Color(0xFF202020)
+val BG = Color(0xFF121212)
+val S1 = Color(0xFF191919)
+val S2 = Color(0xFF1F1F1F)
+val S3 = Color(0xFF2A2A2A)
 val GRAY = Color(0xFFA5A5A5)
 
 val COLORS = listOf(0xFFFF7A1A, 0xFF8B5CF6, 0xFF3B82F6, 0xFF16A34A, 0xFFEC4899, 0xFFE50914).map { Color(it) }
@@ -71,6 +72,11 @@ val IPause = icon("M6 5 H10 V19 H6 Z M14 5 H18 V19 H14 Z", true)
 val IBack = icon("M19 12 H5 M11 6 L5 12 L11 18")
 val IClose = icon("M6 6 L18 18 M18 6 L6 18")
 val ICheck = icon("M5 12 L10 17 L19 7")
+val IInfo = icon("M12 11 V17 M12 7 V7.4")
+val IGear = icon("M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9 Z M12 2 V5 M12 19 V22 M2 12 H5 M19 12 H22 M5 5 L7 7 M17 17 L19 19 M19 5 L17 7 M7 17 L5 19")
+val IAspect = icon("M3 5 H21 V19 H3 Z M7 12 V9 H10 M17 12 V15 H14")
+val IPip = icon("M3 5 H21 V19 H3 Z M13 13 H18 V16 H13 Z")
+val IRight = icon("M9 6 L15 12 L9 18")
 val IPlus = icon("M12 5 V19 M5 12 H19")
 
 fun img(u: String, w: String) = u.replace("/w1280/", "/$w/").replace("/w500/", "/$w/").replace("/original/", "/$w/")

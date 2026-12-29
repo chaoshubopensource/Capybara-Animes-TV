@@ -1,0 +1,132 @@
+package com.capybara.animes
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.view.View
+import androidx.media3.common.Player
+import io.github.peerless2012.ass.Ass
+import io.github.peerless2012.ass.AssRender
+import io.github.peerless2012.ass.AssTex
+import io.github.peerless2012.ass.AssTrack
+import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
+
+/** Motor libass (um só no app). Tudo que é nativo roda numa linha de execução própria. */
+object AssEngine {
+    val thread = Executors.newSingleThreadExecutor()
+    private var ass: Ass? = null
+
+    fun get(ctx: Context): Ass = ass ?: Ass().also { a ->
+        // Trebuchet MS: a fonte das legendas da Crunchyroll (a mesma do site)
+        ctx.assets.list("fonts")?.forEach { f -> a.addFont(f, ctx.assets.open("fonts/$f").use { it.readBytes() }) }
+        ass = a
+    }
+
+    val available: Boolean by lazy { runCatching { System.loadLibrary("asskt") }.isSuccess }
+}
+
+/** Desenha a legenda .ass por cima do vídeo, com estilos, posições e karaokê. */
+class AssView(context: Context) : View(context) {
+    var player: Player? = null
+    var zoom = false
+    var on = false
+
+    private var track: AssTrack? = null
+    private var render: AssRender? = null
+    private var shownData: String? = null
+    private var images: List<AssTex> = emptyList()
+    private var scaleDraw = 1f
+    private var left0 = 0f
+    private var top0 = 0f
+    @Volatile private var busy = false
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    fun load(data: String?) {
+        if (data === shownData) return
+        shownData = data
+        images = emptyList()
+        invalidate()
+        val ctx = context.applicationContext
+        AssEngine.thread.execute {
+            track = null
+            render = null
+            if (data != null) runCatching {
+                val ass = AssEngine.get(ctx)
+                val t = ass.createTrack()
+                t.readBuffer(data.toByteArray())
+                track = t
+                render = ass.createRender().also { it.setTrack(t) }
+            }
+        }
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            frame()
+            postDelayed(this, 33)
+        }
+    }
+
+    private fun frame() {
+        val p = player ?: return
+        val vw = p.videoSize.width
+        val vh = p.videoSize.height
+        if (busy || !on || shownData == null || vw <= 0 || vh <= 0 || width <= 0 || height <= 0) return
+        val sx = width.toFloat() / vw
+        val sy = height.toFloat() / vh
+        val s = if (zoom) max(sx, sy) else min(sx, sy)
+        val w = vw * s
+        val h = vh * s
+        // desenha no máximo em 720p e amplia: karaokê não engasga
+        val fh = min(h, 720f)
+        val k = h / fh
+        val fw = (w / k).toInt()
+        val x = (width - w) / 2
+        val y = (height - h) / 2
+        val time = p.currentPosition
+        busy = true
+        AssEngine.thread.execute {
+            val r = render
+            val result = runCatching {
+                r?.setStorageSize(vw, vh)
+                r?.setFrameSize(fw, fh.toInt())
+                r?.renderFrame(time, true)
+            }.getOrNull()
+            post {
+                busy = false
+                if (r != null && (result == null || result.changed != 0)) {
+                    images = result?.images?.toList() ?: emptyList()
+                    scaleDraw = k
+                    left0 = x
+                    top0 = y
+                    invalidate()
+                }
+            }
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        post(tick)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(tick)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (!on) return
+        canvas.translate(left0, top0)
+        canvas.scale(scaleDraw, scaleDraw)
+        images.forEach {
+            val c = it.color
+            val rgb = c ushr 8
+            val a = 255 - (c and 0xFF)
+            paint.color = (a shl 24) or rgb
+            canvas.drawBitmap(it.bitmap, it.x.toFloat(), it.y.toFloat(), paint)
+        }
+    }
+}

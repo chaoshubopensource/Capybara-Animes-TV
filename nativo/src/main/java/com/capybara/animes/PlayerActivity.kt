@@ -1,12 +1,18 @@
 package com.capybara.animes
 
+import android.app.PictureInPictureParams
+import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
+import android.util.Rational
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -25,8 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -36,15 +42,19 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -55,6 +65,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -73,6 +84,11 @@ class PlayerActivity : ComponentActivity() {
     private var after by mutableStateOf<Pair<Int, Int>?>(null) // próxima (temporada, episódio)
     private var subOn by mutableStateOf(false)
     private var skips by mutableStateOf(emptyList<Repo.Skip>())
+    private var assText by mutableStateOf<String?>(null)
+    private var zoom by mutableStateOf(false)
+    private var pip by mutableStateOf(false)
+    private var speed by mutableStateOf(1f)
+    private var starting: Job? = null
     private var position = 0L
     private var wanted = ""
     private var stopUrl: String? = null
@@ -93,6 +109,17 @@ class PlayerActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
             View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pip = isInPictureInPictureMode
+    }
+
+    private fun miniPlayer() {
+        if (Build.VERSION.SDK_INT >= 26) runCatching {
+            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+        }
     }
 
     override fun onStart() {
@@ -119,6 +146,8 @@ class PlayerActivity : ComponentActivity() {
     private fun load() {
         val a = anime ?: return
         loading?.cancel()
+        starting?.cancel()
+        assText = null
         busy = true
         message = ""
         after = null
@@ -145,33 +174,43 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun start() {
-        val p = player ?: return
         val src = sources.getOrNull(current) ?: return
-        stopUrl?.let { Repo.endSession(it) }
-        val (url, stop) = Repo.session(applicationContext, src.url)
-        stopUrl = stop
         message = ""
+        busy = true
         subOn = Store.sub(src.audio == "Dublado")
-        val item = MediaItem.Builder().setUri(url)
-        if (url.substringBefore('?').endsWith(".m3u8", true)) item.setMimeType(MimeTypes.APPLICATION_M3U8)
+        assText = null
         // o dublado usa a legenda cadastrada no outro áudio, como no site
         val sub = src.sub.ifEmpty { sources.firstOrNull { it.sub.isNotEmpty() }?.sub.orEmpty() }
-        if (sub.isNotEmpty()) {
-            val vtt = sub.replace(Regex("(/Subtitles/\\d+/(?:\\d+/)?Stream)\\.(?:ass|ssa|srt)", RegexOption.IGNORE_CASE), "$1.vtt")
-            val path = vtt.substringBefore('?').lowercase()
-            val type = if (path.endsWith(".ass")) MimeTypes.TEXT_SSA else if (path.endsWith(".srt")) MimeTypes.APPLICATION_SUBRIP else MimeTypes.TEXT_VTT
-            item.setSubtitleConfigurations(
-                listOf(MediaItem.SubtitleConfiguration.Builder(Uri.parse(vtt)).setMimeType(type).setLanguage("pt").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build())
-            )
+        starting?.cancel()
+        starting = lifecycleScope.launch {
+            val ass = if (sub.isEmpty() || !AssEngine.available) null
+            else kotlinx.coroutines.withTimeoutOrNull(8000) { Repo.ass(sub) }
+            val p = player ?: return@launch
+            stopUrl?.let { Repo.endSession(it) }
+            val (url, stop) = Repo.session(applicationContext, src.url)
+            stopUrl = stop
+            assText = ass
+            val item = MediaItem.Builder().setUri(url)
+            if (url.substringBefore('?').endsWith(".m3u8", true)) item.setMimeType(MimeTypes.APPLICATION_M3U8)
+            if (ass == null && sub.isNotEmpty()) {
+                // sem .ass: legenda simples
+                val vtt = sub.replace(Regex("(/Subtitles/\\d+/(?:\\d+/)?Stream)\\.(?:ass|ssa|srt)", RegexOption.IGNORE_CASE), "$1.vtt")
+                val path = vtt.substringBefore('?').lowercase()
+                val type = if (path.endsWith(".ass")) MimeTypes.TEXT_SSA else if (path.endsWith(".srt")) MimeTypes.APPLICATION_SUBRIP else MimeTypes.TEXT_VTT
+                item.setSubtitleConfigurations(
+                    listOf(MediaItem.SubtitleConfiguration.Builder(Uri.parse(vtt)).setMimeType(type).setLanguage("pt").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build())
+                )
+            }
+            subtitles(p)
+            p.setMediaItem(item.build(), position)
+            p.setPlaybackSpeed(speed)
+            p.prepare()
+            p.play()
         }
-        subtitles(p)
-        p.setMediaItem(item.build(), position)
-        p.prepare()
-        p.play()
     }
 
     private fun subtitles(p: ExoPlayer) {
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subOn).build()
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subOn || assText != null).build()
     }
 
     private fun switchAudio(i: Int) {
@@ -214,6 +253,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         loading?.cancel()
+        starting?.cancel()
         save()
         player?.let { if (it.mediaItemCount > 0) position = it.currentPosition; it.release() }
         player = null
@@ -231,8 +271,13 @@ class PlayerActivity : ComponentActivity() {
         var touched by remember { mutableIntStateOf(0) }
         var now by remember { mutableLongStateOf(0L) }
         var total by remember { mutableLongStateOf(0L) }
+        var buffered by remember { mutableLongStateOf(0L) }
         var playing by remember { mutableStateOf(true) }
         var drag by remember { mutableFloatStateOf(-1f) }
+        val episode by produceState("", season, number) {
+            value = ""
+            if (!a.movie) value = runCatching { Repo.episodes(a, season).firstOrNull { it.number == number }?.title }.getOrNull().orEmpty()
+        }
 
         LaunchedEffect(p) {
             var ticks = 0
@@ -240,6 +285,7 @@ class PlayerActivity : ComponentActivity() {
                 if (p != null) {
                     now = p.currentPosition
                     total = p.duration.coerceAtLeast(0L)
+                    buffered = p.bufferedPosition
                     playing = p.playWhenReady
                     if (++ticks % 20 == 0 && p.isPlaying) save()
                 }
@@ -247,7 +293,7 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(controls, touched, playing, options) {
-            if (controls && playing && !options) {
+            if (controls && playing && !options && drag < 0) {
                 delay(3500)
                 controls = false
             }
@@ -260,16 +306,31 @@ class PlayerActivity : ComponentActivity() {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(
                 factory = { PlayerView(it).apply { useController = false } },
-                update = { it.player = p }, modifier = Modifier.fillMaxSize()
+                update = {
+                    it.player = p
+                    it.resizeMode = if (zoom) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    it.subtitleView?.visibility = if (assText == null) View.VISIBLE else View.GONE
+                }, modifier = Modifier.fillMaxSize()
             )
-            // toque mostra os controles; segurar acelera pra 2x sem mostrar nada
+            AndroidView(
+                factory = { AssView(it) },
+                update = {
+                    it.player = p
+                    it.zoom = zoom
+                    it.on = subOn
+                    it.load(assText)
+                    it.invalidate()
+                }, modifier = Modifier.fillMaxSize()
+            )
+            if (pip) return@Box
+            // toque mostra os controles; dois toques pulam 10s; segurar acelera pra 2x
             Box(Modifier.fillMaxSize().pointerInput(p) {
                 detectTapGestures(
                     onPress = {
                         tryAwaitRelease()
                         if (fast) {
                             fast = false
-                            p?.setPlaybackSpeed(1f)
+                            p?.setPlaybackSpeed(speed)
                         }
                     },
                     onLongPress = {
@@ -279,11 +340,13 @@ class PlayerActivity : ComponentActivity() {
                             p.setPlaybackSpeed(2f)
                         }
                     },
+                    onDoubleTap = { jump(if (it.x < size.width / 2) -10_000L else 10_000L) },
                     onTap = { if (options) options = false else controls = !controls }
                 )
             })
 
-            if (busy) CircularProgressIndicator(color = accent, modifier = Modifier.align(Alignment.Center).size(if (controls) 92.dp else 48.dp))
+            if (controls) Box(Modifier.fillMaxSize().background(Color(0x55000000)))
+            if (busy) CircularProgressIndicator(color = accent, modifier = Modifier.align(Alignment.Center).size(56.dp))
             if (message.isNotEmpty()) Text(message, color = Color.White, fontSize = 15.sp, textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center).padding(start = 40.dp, end = 40.dp, top = 140.dp))
 
             val skip = skips.firstOrNull { now / 1000.0 >= it.start && now / 1000.0 < it.end - 1 }
@@ -293,50 +356,57 @@ class PlayerActivity : ComponentActivity() {
             ) { p?.seekTo((skip.end * 1000).toLong()) }
 
             if (controls) {
-                Box(Modifier.fillMaxSize().background(Color(0x66000000)).pointerInput(Unit) { detectTapGestures { controls = false; options = false } })
-                Row(Modifier.align(Alignment.TopStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RoundIcon(IBack, bg = Color.Transparent) { finish() }
-                    Column(Modifier.padding(start = 10.dp)) {
-                        Text(a.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-                        if (!a.movie) Text("T$season EP.$number", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
+                RoundIcon(IBack, Modifier.align(Alignment.TopStart).padding(14.dp), size = 44, bg = Color.Transparent) { finish() }
+                Column(Modifier.align(Alignment.TopCenter).padding(start = 72.dp, end = 72.dp, top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        if (a.movie) a.name else "$number. ${episode.ifEmpty { "Episódio $number" }}",
+                        color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    if (!a.movie) Text("${a.name} • Temporada $season", color = Color(0xFFBBBBBB), fontSize = 11.sp, maxLines = 1)
                 }
-                Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(44.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Skip10("−10") { jump(-10_000) }
-                    Box(Modifier.size(92.dp).clip(CircleShape).background(accent.copy(alpha = 0.25f)), Alignment.Center) {
-                        RoundIcon(if (playing) IPause else IPlay, size = 72, bg = accent) {
-                            if (p != null) p.playWhenReady = !p.playWhenReady
-                            playing = !playing
-                            touched++
-                        }
-                    }
-                    Skip10("+10") { jump(10_000) }
+                if (!busy) RoundIcon(if (playing) IPause else IPlay, Modifier.align(Alignment.Center), size = 80, bg = Color.Transparent) {
+                    if (p != null) p.playWhenReady = !p.playWhenReady
+                    playing = !playing
+                    touched++
                 }
-                Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${clock(if (drag >= 0) (drag * total).toLong() else now)} / ${clock(total)}", color = Color.White, fontSize = 12.sp)
-                        Spacer(Modifier.weight(1f))
-                        Pill("Opções", Color(0x33FFFFFF), Color.White) { options = !options }
-                        if (after != null) Pill("Próximo ▶", Color.White, Color.Black, Modifier.padding(start = 10.dp)) { save(); nextEpisode() }
-                    }
-                    Slider(
-                        value = if (drag >= 0) drag else if (total > 0) (now.toFloat() / total).coerceIn(0f, 1f) else 0f,
-                        onValueChange = { drag = it; touched++ },
-                        onValueChangeFinished = {
-                            if (total > 0) {
+                Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 6.dp)) {
+                    val shown = if (drag >= 0) drag else if (total > 0) (now.toFloat() / total).coerceIn(0f, 1f) else 0f
+                    SeekBar(
+                        shown, if (total > 0) (buffered.toFloat() / total).coerceIn(0f, 1f) else 0f,
+                        move = { drag = it; touched++ },
+                        release = {
+                            if (total > 0 && drag >= 0) {
                                 now = (drag * total).toLong()
                                 p?.seekTo(now)
                             }
                             drag = -1f
-                        },
-                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Color(0x55FFFFFF))
+                            touched++
+                        }
                     )
+                    Box(Modifier.fillMaxWidth()) {
+                        Row(Modifier.align(Alignment.CenterStart)) {
+                            Text(clock((shown * total).toLong()), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("  ·  ${clock(total)}", color = Color(0xFFBBBBBB), fontSize = 13.sp)
+                        }
+                        if (after != null) Row(
+                            Modifier.align(Alignment.Center).clickable { save(); nextEpisode() }.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Próximo episódio", color = Color.White, fontSize = 14.sp)
+                            Icon(IRight, null, tint = Color.White, modifier = Modifier.padding(start = 6.dp).size(18.dp))
+                        }
+                        Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RoundIcon(IGear, bg = Color.Transparent) { options = !options }
+                            RoundIcon(IAspect, bg = Color.Transparent) { zoom = !zoom; touched++ }
+                            if (Build.VERSION.SDK_INT >= 26) RoundIcon(IPip, bg = Color.Transparent) { controls = false; miniPlayer() }
+                        }
+                    }
                 }
             }
 
             if (options) Column(
                 Modifier.align(Alignment.CenterEnd).widthIn(min = 220.dp, max = 300.dp).padding(16.dp)
-                    .clip(RoundedCornerShape(14.dp)).background(Color(0xF2161616)).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)
+                    .clip(RoundedCornerShape(14.dp)).background(Color(0xF21F1F1F)).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)
             ) {
                 sources.forEachIndexed { i, s ->
                     Option("Áudio: ${s.audio}", i == current) { options = false; switchAudio(i) }
@@ -346,21 +416,46 @@ class PlayerActivity : ComponentActivity() {
                     Store.setSub(sources.getOrNull(current)?.audio == "Dublado", subOn)
                     p?.let { subtitles(it) }
                 }
+                Option("Velocidade: ${speed}x", speed != 1f) {
+                    speed = when (speed) { 1f -> 1.25f; 1.25f -> 1.5f; else -> 1f }
+                    p?.setPlaybackSpeed(speed)
+                }
                 Option("Fechar", false) { options = false }
             }
             if (fast) Text("2x ▶▶", color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.TopCenter).padding(14.dp))
         }
     }
 
-    private fun clock(ms: Long): String {
-        val s = ms / 1000
-        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+    /** barra fina, com o que já carregou e a bolinha */
+    @Composable
+    private fun SeekBar(value: Float, loaded: Float, move: (Float) -> Unit, release: () -> Unit) {
+        val color = accent
+        Canvas(
+            Modifier.fillMaxWidth().height(30.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { move((it.x / size.width).coerceIn(0f, 1f)); release() })
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { move((it.x / size.width).coerceIn(0f, 1f)) },
+                        onDragEnd = { release() }, onDragCancel = { release() }
+                    ) { change, _ -> move((change.position.x / size.width).coerceIn(0f, 1f)) }
+                }
+        ) {
+            val y = center.y
+            val line = 3.dp.toPx()
+            fun bar(to: Float, c: Color) = drawLine(c, Offset(0f, y), Offset(size.width * to, y), line, StrokeCap.Round)
+            bar(1f, Color(0x44FFFFFF))
+            bar(loaded, Color(0x88FFFFFF))
+            bar(value, color)
+            drawCircle(color, 7.dp.toPx(), Offset(size.width * value, y))
+        }
     }
 
-    @Composable
-    private fun Skip10(text: String, onClick: () -> Unit) = Box(
-        Modifier.size(54.dp).clip(CircleShape).clickable(onClick = onClick), Alignment.Center
-    ) { Text(text, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+    private fun clock(ms: Long): String {
+        val s = ms / 1000
+        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%02d:%02d".format(s / 60, s % 60)
+    }
 
     @Composable
     private fun Pill(text: String, bg: Color, fg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) = Text(
