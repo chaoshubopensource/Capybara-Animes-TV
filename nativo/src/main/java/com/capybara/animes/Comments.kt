@@ -65,8 +65,9 @@ fun Comments(thread: String, title: String, subtitle: String, close: () -> Unit)
     var replying by remember { mutableStateOf<Comment?>(null) }
     var sending by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
-    LaunchedEffect(reload) {
-        runCatching { uid = Repo.uid(ctx); list = Repo.comments(ctx, thread); error = "" }
+    var limit by remember { mutableIntStateOf(20) }
+    LaunchedEffect(reload, limit) {
+        runCatching { uid = Repo.uid(ctx); list = Repo.comments(ctx, thread, limit); error = "" }
             .onFailure { error = "Não foi possível carregar os comentários (${it.message})." }
     }
     fun act(block: suspend () -> Unit) {
@@ -125,6 +126,10 @@ fun Comments(thread: String, title: String, subtitle: String, close: () -> Unit)
                                     }
                                 }
                             }
+                        }
+                        if (all.size >= limit) item("mais") {
+                            Text("Ver comentários mais antigos", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable { limit += 20 }.padding(16.dp))
                         }
                     }
                 }

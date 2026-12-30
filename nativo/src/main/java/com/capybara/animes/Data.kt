@@ -251,6 +251,9 @@ object Repo {
     /** devolve (nomes com link, nomes com dublado), já normalizados */
     suspend fun manual(ctx: Context): Pair<Set<String>, Set<String>> = withContext(Dispatchers.IO) {
         val prefs = ctx.getSharedPreferences("capy", Context.MODE_PRIVATE)
+        // a lista inteira conta na cota grátis do Firebase: baixa no máximo 1x por dia
+        fun saved(k: String) = prefs.getStringSet(k, emptySet()).orEmpty().toSet()
+        if (System.currentTimeMillis() - prefs.getLong("manualAt", 0) < 86_400_000L) return@withContext saved("manual") to saved("dub")
         val names = HashSet<String>()
         val dubbed = HashSet<String>()
         var page = ""
@@ -274,7 +277,7 @@ object Repo {
                 page = r.str("nextPageToken")
             } while (page.isNotEmpty())
         }.isSuccess
-        if (ok) prefs.edit().putStringSet("manual", names).putStringSet("dub", dubbed).apply()
+        if (ok) prefs.edit().putStringSet("manual", names).putStringSet("dub", dubbed).putLong("manualAt", System.currentTimeMillis()).apply()
         if (ok) names to dubbed
         else prefs.getStringSet("manual", emptySet()).orEmpty().toSet() to prefs.getStringSet("dub", emptySet()).orEmpty().toSet()
     }
@@ -287,8 +290,8 @@ object Repo {
         JSONObject(String(android.util.Base64.decode(part, android.util.Base64.URL_SAFE))).getString("user_id")
     }
 
-    suspend fun comments(ctx: Context, thread: String): List<Comment> = withContext(Dispatchers.IO) {
-        val r = JSONObject(http("https://firestore.googleapis.com/v1/$DOCS/threads/$thread/comments?pageSize=100&orderBy=createdAt%20desc", token = idToken(ctx)))
+    suspend fun comments(ctx: Context, thread: String, limit: Int): List<Comment> = withContext(Dispatchers.IO) {
+        val r = JSONObject(http("https://firestore.googleapis.com/v1/$DOCS/threads/$thread/comments?pageSize=$limit&orderBy=createdAt%20desc", token = idToken(ctx)))
         r.optJSONArray("documents").objects().map { d ->
             val f = d.getJSONObject("fields")
             fun s(k: String) = f.optJSONObject(k)?.optString("stringValue").orEmpty()
