@@ -46,7 +46,7 @@ private fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
 private fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
-private fun http(url: String, body: String? = null, type: String = "application/json", token: String? = null): String {
+internal fun http(url: String, body: String? = null, type: String = "application/json", token: String? = null): String {
     val c = URL(url).openConnection() as HttpURLConnection
     c.connectTimeout = 15000
     c.readTimeout = 30000
