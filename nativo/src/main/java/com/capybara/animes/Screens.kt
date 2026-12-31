@@ -191,7 +191,18 @@ private fun Main(lib: Library, manual: Pair<Set<String>, Set<String>>, play: Pla
 private fun Header(search: () -> Unit, profile: () -> Unit) {
     Store.version
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Image(painterResource(R.drawable.logo), null, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)))
+        // 5 toques seguidos no logo abrem o painel admin
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val taps = remember { mutableListOf<Long>() }
+        Image(painterResource(R.drawable.logo), null, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).clickable {
+            val now = System.currentTimeMillis()
+            taps.removeAll { now - it > 3000 }
+            taps.add(now)
+            if (taps.size >= 5) {
+                taps.clear()
+                ctx.startActivity(android.content.Intent(ctx, AdminActivity::class.java))
+            }
+        })
         Spacer(Modifier.weight(1f))
         Icon(ISearch, "Buscar", tint = Color.White, modifier = Modifier.clip(CircleShape).clickable(onClick = search).padding(8.dp).size(27.dp))
         Spacer(Modifier.width(10.dp))
@@ -476,7 +487,7 @@ private fun More(go: (String) -> Unit, switchProfile: () -> Unit) {
             Entry(IList, "Todos os animes", "O catálogo inteiro") { go("todos") }
         }
         Spacer(Modifier.weight(1f))
-        Text("BUILD 0.12 - Capivara", color = Color(0xFF555555), fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+        Text("BUILD 0.13 - Capivara", color = Color(0xFF555555), fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
 }
 
