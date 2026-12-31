@@ -18,9 +18,14 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
-      # mesma chave de assinatura entre uma versão e outra, pra atualizar sem desinstalar
-      - uses: actions/cache@v4
-        with: { path: ~/.android/debug.keystore, key: capy-debug-key-v1 }
+      # chave fixa (segredo do repositório), pra atualizar sem desinstalar
+      - name: Chave de assinatura
+        env:
+          KEY: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEY" ]; then echo "::warning::sem KEYSTORE_B64: chave temporaria"; exit 0; fi
+          printf '%s' "$KEY" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/capy.p12"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/capy.p12" >> "$GITHUB_ENV"
       # a biblioteca vai dentro do app: a primeira abertura não depende do download
       - name: Biblioteca
         run: |
@@ -44,4 +49,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view cel >/dev/null 2>&1 || gh release create cel --title "Capybara Animes (celular)" --notes "APK para celular" --target "$GITHUB_SHA"
-          gh release upload cel CapybaraAnimes.apk --clobber
+          sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' nativo/build.gradle.kts > version.txt
+          gh release upload cel CapybaraAnimes.apk version.txt --clobber

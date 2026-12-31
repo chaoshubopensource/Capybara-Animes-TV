@@ -253,10 +253,12 @@ object Repo {
         val prefs = ctx.getSharedPreferences("capy", Context.MODE_PRIVATE)
         // a lista inteira conta na cota grátis do Firebase: baixa no máximo 1x por dia
         fun saved(k: String) = prefs.getStringSet(k, emptySet()).orEmpty().toSet()
-        if (System.currentTimeMillis() - prefs.getLong("manualAt", 0) < 86_400_000L) return@withContext saved("manual") to saved("dub")
+        val links = File(ctx.filesDir, "links.json")
+        if (links.exists() && System.currentTimeMillis() - prefs.getLong("manualAt", 0) < 86_400_000L) return@withContext saved("manual") to saved("dub")
         val names = HashSet<String>()
         val dubbed = HashSet<String>()
         var page = ""
+        val all = JSONObject()
         val ok = runCatching {
             do {
                 val r = JSONObject(
@@ -271,12 +273,14 @@ object Repo {
                     if (list == null || list.length() == 0) return@forEach
                     val key = f.optJSONObject("key")?.str("stringValue").orEmpty().ifEmpty { Uri.decode(d.str("name").substringAfterLast('/')) }
                     val n = plain(key.substringBefore("::")).replace(Regex("\\s+"), " ")
+                    all.put(n + "::" + key.substringAfter("::"), list)
                     names.add(n)
                     if (list.objects().any { it.str("audio").contains("dublado", true) }) dubbed.add(n)
                 }
                 page = r.str("nextPageToken")
             } while (page.isNotEmpty())
         }.isSuccess
+        if (ok) runCatching { links.writeText(all.toString()) }
         if (ok) prefs.edit().putStringSet("manual", names).putStringSet("dub", dubbed).putLong("manualAt", System.currentTimeMillis()).apply()
         if (ok) names to dubbed
         else prefs.getStringSet("manual", emptySet()).orEmpty().toSet() to prefs.getStringSet("dub", emptySet()).orEmpty().toSet()
@@ -612,13 +616,11 @@ object Repo {
         val key = "${plain(a.name).replace(Regex("\\s+"), " ")}::S$season::E$number"
         val docId = Uri.encode(key, "!*'()").take(900)
         val url = "https://firestore.googleapis.com/v1/projects/$FB_PROJECT/databases/(default)/documents/overrides/${Uri.encode(docId, "!*'()")}"
-        val doc = try {
-            JSONObject(http(url, token = idToken(ctx)))
-        } catch (e: java.io.IOException) {
-            if (e.message == "HTTP 404") return emptyList()
-            throw e
+        // primeiro o link atual no banco; se não achar ou o banco falhar, a lista guardada no aparelho
+        val live = runCatching {
+            JSONObject(http(url, token = idToken(ctx))).optJSONObject("fields")?.optJSONObject("list")?.let { value(it) } as? JSONArray
         }
-        val list = doc.optJSONObject("fields")?.optJSONObject("list")?.let { value(it) } as? JSONArray
+        val list = live.getOrNull() ?: runCatching { JSONObject(File(ctx.filesDir, "links.json").readText()).optJSONArray(key) }.getOrNull()
         return list.objects().map {
             Source(it.str("audio").ifEmpty { "Dublado" }, it.str("url"), it.optJSONObject("sub")?.takeIf { s -> s.str("type") == "url" }?.str("data") ?: "")
         }.filter { it.url.startsWith("http") }

@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = accent, background = BG, surface = S1, surfaceContainerLow = S1), typography = Typography(bodyLarge = TextStyle(fontFamily = FONT))) {
                 App(::play)
+                UpdateCheck()
             }
         }
     }

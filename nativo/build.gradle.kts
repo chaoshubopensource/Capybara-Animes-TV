@@ -11,16 +11,25 @@ android {
         applicationId = "com.capybara.animes.nativo"
         minSdk = 24
         targetSdk = 34
-        versionCode = 11
-        versionName = "0.11"
+        versionCode = 12
+        versionName = "0.12"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     // versão "release" abre bem mais rápido que a de depuração; assina com a mesma chave de sempre
+    val fixedKey = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotEmpty() }
+    signingConfigs {
+        if (fixedKey != null) create("fixed") {
+            storeFile = file(fixedKey)
+            storePassword = "capybara"
+            keyAlias = "capybara"
+            keyPassword = "capybara"
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (fixedKey != null) "fixed" else "debug")
         }
     }
     lint { checkReleaseBuilds = false }
