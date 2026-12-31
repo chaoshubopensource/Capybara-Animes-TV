@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,6 +87,8 @@ class PlayerActivity : ComponentActivity() {
     private var subOn by mutableStateOf(false)
     private var skips by mutableStateOf(emptyList<Repo.Skip>())
     private var assText by mutableStateOf<String?>(null)
+    private var waiting = false
+    private var quality by mutableIntStateOf(0) // 0 = automática
     private var zoom by mutableStateOf(false)
     private var pip by mutableStateOf(false)
     private var speed by mutableStateOf(1f)
@@ -183,17 +187,16 @@ class PlayerActivity : ComponentActivity() {
         val sub = src.sub.ifEmpty { sources.firstOrNull { it.sub.isNotEmpty() }?.sub.orEmpty() }
         starting?.cancel()
         starting = lifecycleScope.launch {
-            val ass = if (sub.isEmpty() || !AssEngine.available) null
-            else kotlinx.coroutines.withTimeoutOrNull(8000) { Repo.ass(sub) }
+            val wantAss = sub.isNotEmpty() && AssEngine.available
             val p = player ?: return@launch
             stopUrl?.let { Repo.endSession(it) }
             val (url, stop) = Repo.session(applicationContext, src.url)
             stopUrl = stop
-            assText = ass
+            waiting = wantAss
             val item = MediaItem.Builder().setUri(url)
             if (url.substringBefore('?').endsWith(".m3u8", true)) item.setMimeType(MimeTypes.APPLICATION_M3U8)
-            if (ass == null && sub.isNotEmpty()) {
-                // sem .ass: legenda simples
+            if (sub.isNotEmpty()) {
+                // legenda simples: só aparece se o .ass falhar
                 val vtt = sub.replace(Regex("(/Subtitles/\\d+/(?:\\d+/)?Stream)\\.(?:ass|ssa|srt)", RegexOption.IGNORE_CASE), "$1.vtt")
                 val path = vtt.substringBefore('?').lowercase()
                 val type = if (path.endsWith(".ass")) MimeTypes.TEXT_SSA else if (path.endsWith(".srt")) MimeTypes.APPLICATION_SUBRIP else MimeTypes.TEXT_VTT
@@ -206,11 +209,22 @@ class PlayerActivity : ComponentActivity() {
             p.setPlaybackSpeed(speed)
             p.prepare()
             p.play()
+            if (!wantAss) return@launch
+            val file = java.io.File(cacheDir, "sub_${sub.substringBefore('?').hashCode()}.ass")
+            var ass = runCatching { file.readText() }.getOrNull()?.takeIf { it.contains("[Script Info]") }
+            var tries = 0
+            while (ass == null && tries++ < 3) {
+                ass = Repo.ass(sub)?.also { text -> runCatching { file.writeText(text) } }
+                if (ass == null) delay(2000)
+            }
+            assText = ass
+            waiting = false
+            subtitles(p)
         }
     }
 
     private fun subtitles(p: ExoPlayer) {
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subOn || assText != null).build()
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subOn || waiting || assText != null).build()
     }
 
     private fun switchAudio(i: Int) {
@@ -266,7 +280,8 @@ class PlayerActivity : ComponentActivity() {
     private fun Screen(a: Anime) {
         val p = player
         var controls by remember { mutableStateOf(true) }
-        var options by remember { mutableStateOf(false) }
+        var options by remember { mutableStateOf("") }
+        var volume by remember { mutableIntStateOf(-1) }
         var fast by remember { mutableStateOf(false) }
         var touched by remember { mutableIntStateOf(0) }
         var now by remember { mutableLongStateOf(0L) }
@@ -293,7 +308,7 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(controls, touched, playing, options) {
-            if (controls && playing && !options && drag < 0) {
+            if (controls && playing && options.isEmpty() && drag < 0) {
                 delay(3500)
                 controls = false
             }
@@ -305,7 +320,12 @@ class PlayerActivity : ComponentActivity() {
 
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(
-                factory = { PlayerView(it).apply { useController = false } },
+                factory = { PlayerView(it).apply {
+                    useController = false
+                    subtitleView?.setApplyEmbeddedStyles(false)
+                    subtitleView?.setStyle(androidx.media3.ui.CaptionStyleCompat(
+                        android.graphics.Color.WHITE, 0, 0, androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE, android.graphics.Color.BLACK, null))
+                } },
                 update = {
                     it.player = p
                     it.resizeMode = if (zoom) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -341,9 +361,30 @@ class PlayerActivity : ComponentActivity() {
                         }
                     },
                     onDoubleTap = { jump(if (it.x < size.width / 2) -10_000L else 10_000L) },
-                    onTap = { if (options) options = false else controls = !controls }
+                    onTap = { if (options.isNotEmpty()) options = "" else controls = !controls }
                 )
+            }.pointerInput(Unit) {
+                // arrastar pra cima/baixo no lado direito muda o volume
+                val audio = getSystemService(android.media.AudioManager::class.java)
+                val music = android.media.AudioManager.STREAM_MUSIC
+                var level = 0f
+                var right = false
+                detectVerticalDragGestures(
+                    onDragStart = { right = it.x > size.width / 2; level = audio.getStreamVolume(music).toFloat() },
+                    onDragEnd = { volume = -1 }, onDragCancel = { volume = -1 }
+                ) { _, dy ->
+                    if (right) {
+                        val max = audio.getStreamMaxVolume(music)
+                        level = (level - dy / size.height * max * 1.3f).coerceIn(0f, max.toFloat())
+                        audio.setStreamVolume(music, level.toInt(), 0)
+                        volume = level.toInt()
+                    }
+                }
             })
+            if (volume >= 0) Text(
+                "🔊 $volume", color = Color.White, fontSize = 18.sp,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 80.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x99000000)).padding(horizontal = 16.dp, vertical = 8.dp)
+            )
 
             if (controls) Box(Modifier.fillMaxSize().background(Color(0x55000000)))
             if (busy) CircularProgressIndicator(color = accent, modifier = Modifier.align(Alignment.Center).size(56.dp))
@@ -356,23 +397,25 @@ class PlayerActivity : ComponentActivity() {
             ) { p?.seekTo((skip.end * 1000).toLong()) }
 
             if (controls) {
-                RoundIcon(IBack, Modifier.align(Alignment.TopStart).padding(14.dp), size = 44, bg = Color.Transparent) { finish() }
-                Column(Modifier.align(Alignment.TopCenter).padding(start = 72.dp, end = 72.dp, top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        if (a.movie) a.name else "$number. ${episode.ifEmpty { "Episódio $number" }}",
-                        color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                    if (!a.movie) Text("${a.name} • Temporada $season", color = Color(0xFFBBBBBB), fontSize = 11.sp, maxLines = 1)
-                }
-                if (!busy) RoundIcon(if (playing) IPause else IPlay, Modifier.align(Alignment.Center), size = 80, bg = Color.Transparent) {
-                    if (p != null) p.playWhenReady = !p.playWhenReady
-                    playing = !playing
-                    touched++
-                }
-                Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 6.dp)) {
+                RoundIcon(IBack, Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 26.dp), size = 48, bg = Color.Transparent) { finish() }
+                Text(
+                    if (a.movie) a.name else "$number. ${episode.ifEmpty { "Episódio $number" }}",
+                    color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, fontFamily = FONT, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(start = 110.dp, end = 110.dp, top = 36.dp)
+                )
+                if (!busy) Icon(
+                    if (playing) IPause else IPlay, null, tint = Color.White,
+                    modifier = Modifier.align(Alignment.Center).clip(CircleShape).clickable {
+                        if (p != null) p.playWhenReady = !p.playWhenReady
+                        playing = !playing
+                        touched++
+                    }.padding(16.dp).size(50.dp)
+                )
+                Column(Modifier.align(Alignment.BottomCenter).padding(start = 48.dp, end = 48.dp, bottom = 14.dp)) {
                     val shown = if (drag >= 0) drag else if (total > 0) (now.toFloat() / total).coerceIn(0f, 1f) else 0f
                     SeekBar(
                         shown, if (total > 0) (buffered.toFloat() / total).coerceIn(0f, 1f) else 0f,
+                        if (total > 0) skips.map { (it.start * 1000 / total).toFloat().coerceIn(0f, 1f) to (it.end * 1000 / total).toFloat().coerceIn(0f, 1f) } else emptyList(),
                         move = { drag = it; touched++ },
                         release = {
                             if (total > 0 && drag >= 0) {
@@ -385,53 +428,81 @@ class PlayerActivity : ComponentActivity() {
                     )
                     Box(Modifier.fillMaxWidth()) {
                         Row(Modifier.align(Alignment.CenterStart)) {
-                            Text(clock((shown * total).toLong()), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text("  ·  ${clock(total)}", color = Color(0xFFBBBBBB), fontSize = 13.sp)
+                            Text(clock((shown * total).toLong()), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("  ·  ${clock(total)}", color = Color(0xFFBBBBBB), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                         if (after != null) Row(
                             Modifier.align(Alignment.Center).clickable { save(); nextEpisode() }.padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Próximo episódio", color = Color.White, fontSize = 14.sp)
+                            Text("Próximo episódio", color = Color.White, fontSize = 14.sp, fontFamily = FONT)
                             Icon(IRight, null, tint = Color.White, modifier = Modifier.padding(start = 6.dp).size(18.dp))
                         }
-                        Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            RoundIcon(IGear, bg = Color.Transparent) { options = !options }
-                            RoundIcon(IAspect, bg = Color.Transparent) { zoom = !zoom; touched++ }
-                            if (Build.VERSION.SDK_INT >= 26) RoundIcon(IPip, bg = Color.Transparent) { controls = false; miniPlayer() }
+                        Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                            RoundIcon(IGear, size = 46, bg = Color.Transparent) { options = "menu" }
+                            RoundIcon(ICast, size = 46, bg = Color.Transparent) {
+                                runCatching { startActivity(android.content.Intent("android.settings.CAST_SETTINGS")) }
+                            }
+                            RoundIcon(IAspect, size = 46, bg = Color.Transparent) { zoom = !zoom; touched++ }
+                            if (Build.VERSION.SDK_INT >= 26) RoundIcon(IPip, size = 46, bg = Color.Transparent) { controls = false; miniPlayer() }
                         }
                     }
                 }
             }
 
-            if (options) Column(
-                Modifier.align(Alignment.CenterEnd).widthIn(min = 220.dp, max = 300.dp).padding(16.dp)
-                    .clip(RoundedCornerShape(14.dp)).background(Color(0xF21F1F1F)).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)
-            ) {
-                sources.forEachIndexed { i, s ->
-                    Option("Áudio: ${s.audio}", i == current) { options = false; switchAudio(i) }
+            if (options.isNotEmpty()) {
+                Box(Modifier.fillMaxSize().background(Color(0x88000000)).clickable { options = "" })
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth(0.9f).heightIn(max = 300.dp)
+                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(Color(0xFF222222))
+                        .verticalScroll(rememberScrollState()).padding(vertical = 14.dp)
+                ) {
+                    val title = mapOf("menu" to "Configurações", "quality" to "Qualidade", "speed" to "Velocidade", "audio" to "Áudio")[options].orEmpty()
+                    Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontFamily = FONT, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
+                    val heights = p?.currentTracks?.groups.orEmpty().filter { it.type == C.TRACK_TYPE_VIDEO }
+                        .flatMap { g -> (0 until g.length).map { g.getTrackFormat(it).height } }.filter { it > 0 }.distinct().sortedDescending()
+                    fun choose(h: Int) {
+                        quality = h
+                        p?.let {
+                            val b = it.trackSelectionParameters.buildUpon()
+                            if (h == 0) b.setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).setMinVideoSize(0, 0)
+                            else b.setMaxVideoSize(Int.MAX_VALUE, h).setMinVideoSize(0, h)
+                            it.trackSelectionParameters = b.build()
+                        }
+                        options = ""
+                    }
+                    when (options) {
+                        "menu" -> {
+                            Option("HD   Qualidade - (${p?.videoSize?.height ?: 0}p)", false) { options = "quality" }
+                            Option("▷    Velocidade", false) { options = "speed" }
+                            if (sources.size > 1) Option("♪    Áudio - (${sources.getOrNull(current)?.audio.orEmpty()})", false) { options = "audio" }
+                            if (sources.any { it.sub.isNotEmpty() }) Option(if (subOn) "CC   Legenda: ligada" else "CC   Legenda: desligada", false) {
+                                subOn = !subOn
+                                Store.setSub(sources.getOrNull(current)?.audio == "Dublado", subOn)
+                                p?.let { subtitles(it) }
+                            }
+                        }
+                        "quality" -> {
+                            Option("Automática", quality == 0) { choose(0) }
+                            heights.forEach { h -> Option("${h}p", quality == h) { choose(h) } }
+                        }
+                        "speed" -> listOf(1f, 1.25f, 1.5f, 2f).forEach { v ->
+                            Option("${v.toString().removeSuffix(".0")}x", speed == v) { speed = v; p?.setPlaybackSpeed(v); options = "" }
+                        }
+                        "audio" -> sources.forEachIndexed { i, s -> Option(s.audio, i == current) { options = ""; switchAudio(i) } }
+                    }
                 }
-                if (sources.any { it.sub.isNotEmpty() }) Option(if (subOn) "Legenda: ligada" else "Legenda: desligada", subOn) {
-                    subOn = !subOn
-                    Store.setSub(sources.getOrNull(current)?.audio == "Dublado", subOn)
-                    p?.let { subtitles(it) }
-                }
-                Option("Velocidade: ${speed}x", speed != 1f) {
-                    speed = when (speed) { 1f -> 1.25f; 1.25f -> 1.5f; else -> 1f }
-                    p?.setPlaybackSpeed(speed)
-                }
-                Option("Fechar", false) { options = false }
             }
             if (fast) Text("2x ▶▶", color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.TopCenter).padding(14.dp))
         }
     }
 
-    /** barra fina, com o que já carregou e a bolinha */
+    /** barra fina: o que carregou, abertura/encerramento marcados e a bolinha */
     @Composable
-    private fun SeekBar(value: Float, loaded: Float, move: (Float) -> Unit, release: () -> Unit) {
+    private fun SeekBar(value: Float, loaded: Float, marks: List<Pair<Float, Float>>, move: (Float) -> Unit, release: () -> Unit) {
         val color = accent
         Canvas(
-            Modifier.fillMaxWidth().height(30.dp)
+            Modifier.fillMaxWidth().height(34.dp)
                 .pointerInput(Unit) {
                     detectTapGestures(onTap = { move((it.x / size.width).coerceIn(0f, 1f)); release() })
                 }
@@ -443,11 +514,13 @@ class PlayerActivity : ComponentActivity() {
                 }
         ) {
             val y = center.y
-            val line = 3.dp.toPx()
-            fun bar(to: Float, c: Color) = drawLine(c, Offset(0f, y), Offset(size.width * to, y), line, StrokeCap.Round)
-            bar(1f, Color(0x44FFFFFF))
-            bar(loaded, Color(0x88FFFFFF))
-            bar(value, color)
+            val line = 2.5.dp.toPx()
+            fun bar(from: Float, to: Float, c: Color, at: Float = y) =
+                drawLine(c, Offset(size.width * from, at), Offset(size.width * to, at), line, StrokeCap.Round)
+            bar(0f, 1f, Color(0x44FFFFFF))
+            bar(0f, loaded, Color(0xFFFFCDD2))
+            bar(0f, value, color)
+            marks.forEach { bar(it.first, it.second, Color(0xAAFFFFFF), y - line) }
             drawCircle(color, 7.dp.toPx(), Offset(size.width * value, y))
         }
     }
@@ -465,7 +538,7 @@ class PlayerActivity : ComponentActivity() {
 
     @Composable
     private fun Option(text: String, on: Boolean, onClick: () -> Unit) = Text(
-        text, color = if (on) accent else Color.White, fontSize = 14.sp,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 12.dp)
+        text, color = if (on) accent else Color.White, fontSize = 15.sp, fontFamily = FONT,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 28.dp, vertical = 14.dp)
     )
 }

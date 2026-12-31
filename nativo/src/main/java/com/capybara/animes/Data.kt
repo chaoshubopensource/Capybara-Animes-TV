@@ -350,6 +350,44 @@ object Repo {
         commit(ctx, JSONObject().put("delete", "$DOCS/threads/$thread/comments/$id"))
     }
 
+    // ---- idade, dia do próximo episódio e último que saiu (TMDB) ----
+    class Info(val age: String = "", val day: String = "")
+
+    suspend fun info(a: Anime): Info = withContext(Dispatchers.IO) {
+        if (a.tmdb <= 0) return@withContext Info()
+        runCatching {
+            val kind = if (a.movie) "movie" else "tv"
+            val extra = if (a.movie) "release_dates" else "content_ratings"
+            val o = JSONObject(http("https://api.themoviedb.org/3/$kind/${a.tmdb}?api_key=$TMDB_KEY&language=pt-BR&append_to_response=$extra"))
+            val br = o.optJSONObject(extra)?.optJSONArray("results").objects().firstOrNull { it.str("iso_3166_1") == "BR" }
+            val age = if (br == null) "" else if (!a.movie) br.str("rating")
+                else br.optJSONArray("release_dates").objects().map { it.str("certification") }.firstOrNull { it.isNotEmpty() }.orEmpty()
+            val next = o.optJSONObject("next_episode_to_air")?.str("air_date").orEmpty()
+            val day = if (next.isEmpty()) "" else java.util.Calendar.getInstance().let { c ->
+                c.time = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(next)!!
+                listOf("Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb")[c.get(java.util.Calendar.DAY_OF_WEEK) - 1]
+            }
+            Info(age, day)
+        }.getOrDefault(Info())
+    }
+
+    suspend fun latest(tmdb: Int, af: String): String = withContext(Dispatchers.IO) {
+        if (tmdb > 0) JSONObject(http("https://api.themoviedb.org/3/tv/$tmdb?api_key=$TMDB_KEY")).optJSONObject("last_episode_to_air")
+            ?.let { "T${it.optInt("season_number")} E${it.optInt("episode_number")}" }.orEmpty()
+        else if (af.isNotEmpty()) af("/anime/$af?v=3").optJSONArray("episodes").objects()
+            .maxByOrNull { it.optInt("season", 1) * 10000 + it.optInt("number") }
+            ?.let { "T${it.optInt("season", 1)} E${it.optInt("number")}" }.orEmpty()
+        else ""
+    }
+
+    suspend fun commentCount(ctx: Context, thread: String): Int = withContext(Dispatchers.IO) {
+        val query = JSONObject().put("structuredAggregationQuery", JSONObject()
+            .put("structuredQuery", JSONObject().put("from", JSONArray().put(JSONObject().put("collectionId", "comments"))))
+            .put("aggregations", JSONArray().put(JSONObject().put("alias", "n").put("count", JSONObject()))))
+        val r = JSONArray(http("https://firestore.googleapis.com/v1/$DOCS/threads/$thread:runAggregationQuery", query.toString(), token = idToken(ctx)))
+        r.getJSONObject(0).getJSONObject("result").getJSONObject("aggregateFields").getJSONObject("n").optInt("integerValue")
+    }
+
     // ---- legenda .ass ----
     private val subCache = HashMap<String, String>()
     private val DIALOGUE_TAGS = Regex("\\{[^}]*\\}|\\\\[Nnh]")

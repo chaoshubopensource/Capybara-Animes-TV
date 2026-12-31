@@ -14,6 +14,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
+        Follow.schedule(applicationContext)
+        if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
         // imagens: muitos downloads ao mesmo tempo e tudo guardado no aparelho
         coil.Coil.setImageLoader(
             coil.ImageLoader.Builder(applicationContext)

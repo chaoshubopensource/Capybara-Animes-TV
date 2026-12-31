@@ -1,5 +1,7 @@
 package com.capybara.animes
 
+import androidx.compose.ui.draw.rotate
+
 import android.content.Intent
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -57,6 +59,9 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
     var season by rememberSaveable(a.name) { mutableIntStateOf(cont?.s ?: 1) }
     var audio by rememberSaveable(a.name) { mutableStateOf("") }
     var talk by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    val meta by produceState(Repo.Info(), a.name) { value = Repo.info(a) }
+    var follow by remember(a.name) { mutableStateOf(Follow.has(ctx, a.name)) }
+    val comments by produceState(0, a.name, talk) { runCatching { value = Repo.commentCount(ctx, thAnime(a)) } }
     var picking by remember { mutableStateOf(false) }
     var full by remember { mutableStateOf(false) }
     val seasons by produceState(a.seasons, a.name) {
@@ -96,24 +101,27 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
             }
             item {
                 Column(Modifier.padding(horizontal = 18.dp)) {
-                    Text(a.name, color = Color.White, fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 12.dp))
+                    Text(a.name, color = Color.White, fontSize = if (a.name.length > 40) 21.sp else 29.sp, lineHeight = if (a.name.length > 40) 26.sp else 33.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 12.dp))
                     val info = listOf(a.genres.filter { it != "Animação" }.take(3).joinToString(", "), a.year).filter { it.isNotEmpty() }.joinToString(" • ")
                     Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (a.rating > 0) Text(
-                            "★ %.1f".format(a.rating), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(end = 8.dp).clip(RoundedCornerShape(6.dp)).background(S3).padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
+                        if (meta.age.isNotEmpty()) Badge(meta.age, when (meta.age) {
+                            "L" -> Color(0xFF00A859); "10" -> Color(0xFF0095DA); "12" -> Color(0xFFE5B000)
+                            "14" -> Color(0xFFF5821F); "16" -> Color(0xFFDA251C); else -> Color(0xFF444444)
+                        })
+                        if (meta.day.isNotEmpty()) Badge("▦ " + meta.day, Color(0xFF068AC7))
                         Text(info, color = GRAY, fontSize = 14.sp)
                     }
                     Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        Action(IChat, "Comentários", false) { talk = Triple(thAnime(a), "Comentários", a.name) }
+                        Action(IChat, "Comentários", false, comments) { talk = Triple(thAnime(a), "Comentários", a.name) }
                         Action(if (liked) IThumbFull else IThumb, if (liked) "Curtido" else "Curtir", liked) { Store.toggleLike(a.name) }
                         Action(if (inList) IHeartFull else IHeart, if (inList) "Favoritado" else "Favoritar", inList) { Store.toggleList(a.name) }
                     }
                     if (a.overview.isNotEmpty()) Text(
                         a.overview, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp,
-                        maxLines = if (full) 60 else 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { full = !full }
+                        maxLines = if (full) 60 else 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { full = !full }
                     )
+                    if (a.overview.length > 180) Icon(IDown, "Mais", tint = Color.White, modifier = Modifier.align(Alignment.CenterHorizontally)
+                        .padding(top = 6.dp).clickable { full = !full }.padding(8.dp).size(30.dp).rotate(if (full) 180f else 0f))
                 }
             }
             if (!a.movie) {
@@ -155,6 +163,11 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
             item { Spacer(Modifier.height(30.dp)) }
         }
         RoundIcon(IBack, Modifier.padding(12.dp), size = 42, onClick = back)
+        if (!a.movie) RoundIcon(if (follow) IBellFull else IBell, Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 64.dp), size = 42) {
+            follow = !follow
+            Follow.set(ctx, a, follow)
+            android.widget.Toast.makeText(ctx, if (follow) "Você está seguindo este título." else "Você deixou de seguir este título.", android.widget.Toast.LENGTH_SHORT).show()
+        }
         RoundIcon(IShare, Modifier.align(Alignment.TopEnd).padding(12.dp), size = 42) {
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Assista ${a.name} no Capybara Animes!")
             ctx.startActivity(Intent.createChooser(send, null))
@@ -188,9 +201,21 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
 }
 
 @Composable
-private fun Action(icon: ImageVector, text: String, on: Boolean, click: () -> Unit) {
+private fun Badge(text: String, color: Color) = Text(
+    text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+    modifier = Modifier.padding(end = 8.dp).clip(RoundedCornerShape(6.dp)).background(color).padding(horizontal = 8.dp, vertical = 3.dp)
+)
+
+@Composable
+private fun Action(icon: ImageVector, text: String, on: Boolean, count: Int = 0, click: () -> Unit) {
     Column(Modifier.clickable(onClick = click).padding(horizontal = 18.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, null, tint = if (on) accent else Color.White, modifier = Modifier.size(28.dp))
+        Box {
+            Icon(icon, null, tint = if (on) accent else Color.White, modifier = Modifier.padding(horizontal = 8.dp).size(28.dp))
+            if (count > 0) Text(
+                if (count > 999) "%.1fk".format(count / 1000f) else "$count", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.TopEnd).clip(RoundedCornerShape(6.dp)).background(accent).padding(horizontal = 4.dp)
+            )
+        }
         Text(text, color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
     }
 }
