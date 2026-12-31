@@ -64,14 +64,14 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
     var follow by remember(a.name) { mutableStateOf(Follow.has(ctx, a.name)) }
     val comments by produceState(0, a.name, talk) { runCatching { value = Repo.commentCount(ctx, thAnime(a)) } }
     var picking by remember { mutableStateOf(false) }
+    var full by remember { mutableStateOf(false) }
+    val seasons by produceState(a.seasons, a.name) {
+        if (a.tmdb == 0 && a.afId.isNotEmpty()) value = Repo.afSeasons(a).coerceAtLeast(1)
+    }
     val dubbed by produceState(emptySet<Int>(), a.name, seasons, picking) {
         if (picking) for (s in 1..seasons) {
             if (s !in value && runCatching { Repo.sources(ctx, a, s, 1) }.getOrDefault(emptyList()).any { it.audio == "Dublado" }) value = value + s
         }
-    }
-    var full by remember { mutableStateOf(false) }
-    val seasons by produceState(a.seasons, a.name) {
-        if (a.tmdb == 0 && a.afId.isNotEmpty()) value = Repo.afSeasons(a).coerceAtLeast(1)
     }
     val episodes by produceState<List<Episode>?>(null, a.name, season) {
         value = null
