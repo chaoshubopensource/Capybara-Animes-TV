@@ -59,10 +59,16 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
     var season by rememberSaveable(a.name) { mutableIntStateOf(cont?.s ?: 1) }
     var audio by rememberSaveable(a.name) { mutableStateOf("") }
     var talk by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    val logo by produceState("", a.name) { value = Repo.logo(ctx, a) }
     val meta by produceState(Repo.Info(), a.name) { value = Repo.info(a) }
     var follow by remember(a.name) { mutableStateOf(Follow.has(ctx, a.name)) }
     val comments by produceState(0, a.name, talk) { runCatching { value = Repo.commentCount(ctx, thAnime(a)) } }
     var picking by remember { mutableStateOf(false) }
+    val dubbed by produceState(emptySet<Int>(), a.name, seasons, picking) {
+        if (picking) for (s in 1..seasons) {
+            if (s !in value && runCatching { Repo.sources(ctx, a, s, 1) }.getOrDefault(emptyList()).any { it.audio == "Dublado" }) value = value + s
+        }
+    }
     var full by remember { mutableStateOf(false) }
     val seasons by produceState(a.seasons, a.name) {
         if (a.tmdb == 0 && a.afId.isNotEmpty()) value = Repo.afSeasons(a).coerceAtLeast(1)
@@ -101,7 +107,10 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
             }
             item {
                 Column(Modifier.padding(horizontal = 18.dp)) {
-                    Text(a.name, color = Color.White, fontSize = if (a.name.length > 40) 21.sp else 29.sp, lineHeight = if (a.name.length > 40) 26.sp else 33.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 12.dp))
+                    if (logo.isNotEmpty()) coil.compose.AsyncImage(
+                        logo, a.name, Modifier.padding(top = 12.dp).fillMaxWidth(0.8f).height(90.dp),
+                        alignment = Alignment.CenterStart, contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                    ) else Text(a.name, color = Color.White, fontSize = if (a.name.length > 40) 21.sp else 29.sp, lineHeight = if (a.name.length > 40) 26.sp else 33.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 12.dp))
                     val info = listOf(a.genres.filter { it != "Animação" }.take(3).joinToString(", "), a.year).filter { it.isNotEmpty() }.joinToString(" • ")
                     Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (meta.age.isNotEmpty()) Badge(meta.age, when (meta.age) {
@@ -182,7 +191,7 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
             RoundIcon(IClose, bg = Color.Transparent) { picking = false }
         }
         LazyColumn(Modifier.padding(bottom = 24.dp)) {
-            items((1..seasons).flatMap { s -> listOf(s to "Legendado", s to "Dublado") }) { (s, type) ->
+            items((1..seasons).flatMap { s -> listOfNotNull(s to "Legendado", if (s in dubbed) s to "Dublado" else null) }) { (s, type) ->
                 val on = s == season && audio == type
                 Row(
                     Modifier.padding(horizontal = 18.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp))

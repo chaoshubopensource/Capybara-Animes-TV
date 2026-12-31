@@ -354,8 +354,7 @@ object Repo {
     class Info(val age: String = "", val day: String = "")
 
     suspend fun info(a: Anime): Info = withContext(Dispatchers.IO) {
-        if (a.tmdb <= 0) return@withContext Info()
-        runCatching {
+        val main = if (a.tmdb <= 0) Info() else runCatching {
             val kind = if (a.movie) "movie" else "tv"
             val extra = if (a.movie) "release_dates" else "content_ratings"
             val o = JSONObject(http("https://api.themoviedb.org/3/$kind/${a.tmdb}?api_key=$TMDB_KEY&language=pt-BR&append_to_response=$extra"))
@@ -369,7 +368,30 @@ object Repo {
             }
             Info(age, day)
         }.getOrDefault(Info())
+        if (a.movie || main.day.isNotEmpty()) main else Info(main.age, airingDay(a))
     }
+
+    private fun weekday(ms: Long) = java.util.Calendar.getInstance().let { c ->
+        c.timeInMillis = ms
+        listOf("Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb")[c.get(java.util.Calendar.DAY_OF_WEEK) - 1]
+    }
+
+    private fun airingDay(a: Anime): String = runCatching {
+        val query = "query($" + "s:String){Page(perPage:6){media(search:$" + "s,type:ANIME,status:RELEASING,sort:SEARCH_MATCH){title{romaji english}nextAiringEpisode{airingAt}}}}"
+        val wanted = (listOf(a.name) + a.alt).map { loose(it) }.toSet()
+        for (t in (listOf(a.name) + a.alt).distinct().take(2)) {
+            val body = JSONObject().put("query", query).put("variables", JSONObject().put("s", t)).toString()
+            val media = JSONObject(http("https://graphql.anilist.co", body)).getJSONObject("data").getJSONObject("Page").optJSONArray("media").objects()
+            // só vale se o nome bater, pra não mostrar o dia de outro anime
+            val hit = media.firstOrNull { m ->
+                val title = m.optJSONObject("title")
+                listOf("romaji", "english").any { k -> loose(title?.str(k).orEmpty()) in wanted }
+            }
+            val at = hit?.optJSONObject("nextAiringEpisode")?.optLong("airingAt") ?: continue
+            return@runCatching weekday(at * 1000)
+        }
+        ""
+    }.getOrDefault("")
 
     suspend fun latest(tmdb: Int, af: String): String = withContext(Dispatchers.IO) {
         if (tmdb > 0) JSONObject(http("https://api.themoviedb.org/3/tv/$tmdb?api_key=$TMDB_KEY")).optJSONObject("last_episode_to_air")
