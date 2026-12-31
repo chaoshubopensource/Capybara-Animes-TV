@@ -99,7 +99,7 @@ class AdminActivity : ComponentActivity() {
     }
 
     /** uma tarefa de cada vez, com o andamento no rodapé */
-    private fun run(task: suspend (AdminApi) -> String) {
+    private fun job(task: suspend (AdminApi) -> String) {
         val a = api ?: return
         if (busy) {
             status = "Espere a tarefa atual terminar."
@@ -129,7 +129,7 @@ class AdminActivity : ComponentActivity() {
     private fun loadSaved() {
         val a = anime ?: return
         val key = ovKeyOf(a.name, season.toIntOrNull() ?: 1, number.ifEmpty { "1" })
-        run { api ->
+        job { api ->
             saved = api.one(key).objs()
             ""
         }
@@ -177,7 +177,7 @@ class AdminActivity : ComponentActivity() {
             Field("E-mail do admin", email, KeyboardType.Email) { email = it }
             Field("Senha", password, KeyboardType.Password, secret = true) { password = it }
             Btn("Entrar", accent, Modifier.fillMaxWidth()) {
-                run { a ->
+                job { a ->
                     try {
                         a.login(email.trim(), password)
                     } catch (e: Exception) {
@@ -232,7 +232,7 @@ class AdminActivity : ComponentActivity() {
                 Btn("+ Adicionar/Atualizar", accent, Modifier.fillMaxWidth()) {
                     val a = anime
                     if (a == null || url.isBlank()) status = "Escolha o anime e cole o link."
-                    else run { api ->
+                    else job { api ->
                         val file = subFile
                         val sub = if (file != null) {
                             val text = ctx.contentResolver.openInputStream(file)!!.bufferedReader().use { it.readText() }
@@ -261,7 +261,7 @@ class AdminActivity : ComponentActivity() {
                     val e = list[i]
                     Line(e.optString("audio") + " " + e.optJSONArray("qualities")?.optString(0).orEmpty(), if (e.has("sub")) "com legenda" else "sem legenda", "", "Remover") {
                         val a = anime ?: return@Line
-                        run { api ->
+                        job { api ->
                             val key = ovKeyOf(a.name, season.toIntOrNull() ?: 1, number.ifEmpty { "1" })
                             val now = api.one(key).objs().toMutableList()
                             now.removeAll { it.toString() == e.toString() }
@@ -279,7 +279,7 @@ class AdminActivity : ComponentActivity() {
                 Btn("Importar tudo", accent, Modifier.fillMaxWidth()) {
                     val name = anime?.name.orEmpty()
                     if (json.isBlank()) status = "Cole o JSON primeiro."
-                    else run { api ->
+                    else job { api ->
                         val r = api.import(name, json, audio, quality) { status = it }
                         if (r.startsWith("Importado")) json = ""
                         r
@@ -311,14 +311,14 @@ class AdminActivity : ComponentActivity() {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Btn("Trocar chave", S2, Modifier.weight(1f)) { if (!busy) { api?.key = ""; hasKey = false } }
-                        Btn("Atualizar links", S2, Modifier.weight(1f)) { run { it.rekey { s -> status = s } } }
+                        Btn("Atualizar links", S2, Modifier.weight(1f)) { job { it.rekey { s -> status = s } } }
                     }
                 }
                 item { Head("Cadastrar um anime") }
                 item { Field("Nome do anime", name) { name = it; found = emptyList() } }
                 item {
                     Btn("Buscar no anistream", accent, Modifier.fillMaxWidth()) {
-                        run { a ->
+                        job { a ->
                             found = a.search(name.trim())
                             if (found.isEmpty()) "Nada encontrado. Tente o nome em japonês ou inglês." else ""
                         }
@@ -331,15 +331,15 @@ class AdminActivity : ComponentActivity() {
                         // o link é salvo com o nome do catálogo, senão o player não acha
                         val a = anime?.takeIf { x -> name.trim() == x.name } ?: Repo.search(l.all, name).firstOrNull()
                         if (a == null) status = "Não achei esse anime no catálogo."
-                        else run { api -> "${a.name}: " + api.register(a.name, it.optString("Id"), movie, false) { s -> status = s } }
+                        else job { api -> "${a.name}: " + api.register(a.name, it.optString("Id"), movie, false) { s -> status = s } }
                     }
                 }
                 item { Head("Sorteio") }
-                item { Btn("🎲 Sortear e cadastrar 5", S2, Modifier.fillMaxWidth()) { run { it.random5 { s -> status = s } } } }
+                item { Btn("🎲 Sortear e cadastrar 5", S2, Modifier.fillMaxWidth()) { job { it.random5 { s -> status = s } } } }
                 item { Head("Episódios novos") }
                 item {
                     Btn("Procurar episódios novos", S2, Modifier.fillMaxWidth()) {
-                        run { a ->
+                        job { a ->
                             news = a.findNew()
                             if (news.isNullOrEmpty()) "Tudo em dia." else ""
                         }
@@ -348,7 +348,7 @@ class AdminActivity : ComponentActivity() {
                 val list = news.orEmpty()
                 if (list.size > 1) item {
                     Btn("⚡ Cadastrar todos (${list.size})", accent, Modifier.fillMaxWidth()) {
-                        run { a ->
+                        job { a ->
                             for (f in list) a.register(f.anime.name, f.series, false, true) { s -> status = "${f.anime.name}: $s" }
                             news = emptyList()
                             "✅ ${list.size} anime(s) atualizados"
@@ -357,25 +357,25 @@ class AdminActivity : ComponentActivity() {
                 }
                 items(list) { f ->
                     Line(f.anime.name, "${f.novos} episódio(s) novo(s)", f.anime.poster, "Cadastrar") {
-                        run { a -> "${f.anime.name}: " + a.register(f.anime.name, f.series, false, true) { s -> status = s } }
+                        job { a -> "${f.anime.name}: " + a.register(f.anime.name, f.series, false, true) { s -> status = s } }
                     }
                 }
                 item { Head("Lançando agora") }
                 item {
                     Btn("📺 Ver animes com episódio novo no ar", S2, Modifier.fillMaxWidth()) {
-                        run { a ->
+                        job { a ->
                             airing = a.airing()
                             if (airing.isNullOrEmpty()) "Nada novo: os que estão saindo já têm link." else ""
                         }
                     }
                 }
                 items(airing.orEmpty()) { (a, n) ->
-                    Line(a.name, "Saiu o episódio $n", a.poster, "Cadastrar") { run { api -> "${a.name}: " + api.registerByName(a, true) { s -> status = s } } }
+                    Line(a.name, "Saiu o episódio $n", a.poster, "Cadastrar") { job { api -> "${a.name}: " + api.registerByName(a, true) { s -> status = s } } }
                 }
                 item { Head("Sugestões pra cadastrar") }
                 item {
                     Btn("Ver sugestões", S2, Modifier.fillMaxWidth()) {
-                        run { a ->
+                        job { a ->
                             ideas = a.suggestions { s -> status = s }
                             if (ideas.isNullOrEmpty()) "Sem sugestões agora." else ""
                         }
@@ -383,7 +383,7 @@ class AdminActivity : ComponentActivity() {
                 }
                 items(ideas.orEmpty()) { (why, e) ->
                     Line(e.anime.name, why, e.anime.poster, "Cadastrar") {
-                        run { a -> "${e.anime.name}: " + a.register(e.anime.name, e.series, e.movie, false) { s -> status = s } }
+                        job { a -> "${e.anime.name}: " + a.register(e.anime.name, e.series, e.movie, false) { s -> status = s } }
                     }
                 }
             }
@@ -391,7 +391,7 @@ class AdminActivity : ComponentActivity() {
         }
     }
 
-    private fun refreshReports() = run {
+    private fun refreshReports() = job {
         reports = it.reports()
         ""
     }
@@ -408,7 +408,7 @@ class AdminActivity : ComponentActivity() {
                     "${r.optString("reason")} · áudio: ${r.optString("audio", "?")} · ${r.optString("at")}" + if (done) " · resolvido" else "",
                     "", if (done) "Reabrir" else "Resolvido"
                 ) {
-                    run { a ->
+                    job { a ->
                         a.reportStatus(r.getString("id"), if (done) "aberto" else "resolvido")
                         reports = a.reports()
                         ""
