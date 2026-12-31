@@ -17,6 +17,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -103,6 +107,9 @@ class PlayerActivity : ComponentActivity() {
         val a = anime ?: return finish()
         Store.init(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.also {
+            it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         season = savedInstanceState?.getInt("s") ?: intent.getIntExtra("s", 1)
         number = savedInstanceState?.getInt("n") ?: intent.getIntExtra("n", 1)
         wanted = intent.getStringExtra("audio").orEmpty()
@@ -383,10 +390,13 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
             })
-            if (volume >= 0) Text(
-                "🔊 $volume", color = Color.White, fontSize = 18.sp,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 80.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x99000000)).padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+            if (volume >= 0) Row(
+                Modifier.align(Alignment.TopCenter).padding(top = 92.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(IVolume, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                Text("$volume", color = Color.White, fontSize = 19.sp, modifier = Modifier.padding(start = 8.dp))
+            }
 
             if (controls) Box(Modifier.fillMaxSize().background(Color(0x55000000)))
             if (busy) CircularProgressIndicator(color = accent, modifier = Modifier.align(Alignment.Center).size(56.dp))
@@ -399,21 +409,26 @@ class PlayerActivity : ComponentActivity() {
             ) { p?.seekTo((skip.end * 1000).toLong()) }
 
             if (controls) {
-                RoundIcon(IBack, Modifier.align(Alignment.TopStart).padding(start = 36.dp, top = 24.dp), size = 54, bg = Color.Transparent) { finish() }
-                Text(
-                    if (a.movie) a.name else "$number. ${episode.ifEmpty { "Episódio $number" }}",
-                    color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontFamily = FONT, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(start = 110.dp, end = 110.dp, top = 36.dp)
-                )
                 if (!busy) Icon(
                     if (playing) IPause else IPlay, null, tint = Color.White,
                     modifier = Modifier.align(Alignment.Center).clip(CircleShape).clickable {
                         if (p != null) p.playWhenReady = !p.playWhenReady
                         playing = !playing
                         touched++
-                    }.padding(14.dp).size(72.dp)
+                    }.size(70.dp)
                 )
-                Column(Modifier.align(Alignment.BottomCenter).padding(start = 48.dp, end = 48.dp, bottom = 14.dp)) {
+                // o resto desvia da câmera; o play fica no meio exato da tela
+                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) {
+                Box(
+                    Modifier.align(Alignment.TopStart).padding(start = 17.dp, top = 27.dp).size(56.dp).clip(CircleShape).clickable { finish() },
+                    Alignment.Center
+                ) { Icon(IBack, "Voltar", tint = Color.White, modifier = Modifier.size(36.dp)) }
+                Text(
+                    if (a.movie) a.name else "$number. ${episode.ifEmpty { "Episódio $number" }}",
+                    color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontFamily = FONT, style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, Offset(3f, 3f), 6f)), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(start = 90.dp, end = 90.dp, top = 40.dp)
+                )
+                Column(Modifier.align(Alignment.BottomCenter).padding(start = 19.dp, end = 19.dp, bottom = 5.dp)) {
                     val shown = if (drag >= 0) drag else if (total > 0) (now.toFloat() / total).coerceIn(0f, 1f) else 0f
                     SeekBar(
                         shown, if (total > 0) (buffered.toFloat() / total).coerceIn(0f, 1f) else 0f,
@@ -428,8 +443,8 @@ class PlayerActivity : ComponentActivity() {
                             touched++
                         }
                     )
-                    Box(Modifier.fillMaxWidth()) {
-                        Row(Modifier.align(Alignment.CenterStart)) {
+                    Box(Modifier.fillMaxWidth().height(50.dp)) {
+                        Row(Modifier.align(Alignment.CenterStart).offset(x = (-5).dp)) {
                             Text(clock((shown * total).toLong()), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             Text("  ·  ${clock(total)}", color = Color(0xFFBBBBBB), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
@@ -440,15 +455,16 @@ class PlayerActivity : ComponentActivity() {
                             Text("Próximo episódio", color = Color.White, fontSize = 14.sp, fontFamily = FONT)
                             Icon(IRight, null, tint = Color.White, modifier = Modifier.padding(start = 6.dp).size(18.dp))
                         }
-                        Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.align(Alignment.CenterEnd).offset(x = 19.dp)) {
                             RoundIcon(IGear, size = 50, bg = Color.Transparent) { options = "menu" }
                             RoundIcon(ICast, size = 50, bg = Color.Transparent) {
                                 runCatching { startActivity(android.content.Intent("android.settings.CAST_SETTINGS")) }
                             }
-                            RoundIcon(IAspect, size = 50, bg = Color.Transparent) { zoom = !zoom; touched++ }
+                            RoundIcon(if (zoom) IFit else IAspect, size = 50, bg = Color.Transparent) { zoom = !zoom; touched++ }
                             if (Build.VERSION.SDK_INT >= 26) RoundIcon(IPip, size = 50, bg = Color.Transparent) { controls = false; miniPlayer() }
                         }
                     }
+                }
                 }
             }
 
@@ -505,7 +521,7 @@ class PlayerActivity : ComponentActivity() {
     private fun SeekBar(value: Float, loaded: Float, marks: List<Pair<Float, Float>>, move: (Float) -> Unit, release: () -> Unit) {
         val color = accent
         Canvas(
-            Modifier.fillMaxWidth().height(34.dp)
+            Modifier.fillMaxWidth().offset(y = 5.dp).height(20.dp)
                 .pointerInput(Unit) {
                     detectTapGestures(onTap = { move((it.x / size.width).coerceIn(0f, 1f)); release() })
                 }
@@ -524,7 +540,7 @@ class PlayerActivity : ComponentActivity() {
             bar(0f, loaded, Color(0xFFFFCDD2))
             bar(0f, value, color)
             marks.forEach { bar(it.first, it.second, Color(0xAAFFFFFF), y - line) }
-            drawCircle(color, 7.dp.toPx(), Offset(size.width * value, y))
+            drawCircle(color, 6.dp.toPx(), Offset(size.width * value, y))
         }
     }
 

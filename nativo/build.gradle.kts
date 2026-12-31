@@ -11,8 +11,8 @@ android {
         applicationId = "com.capybara.animes.nativo"
         minSdk = 24
         targetSdk = 34
-        versionCode = 10
-        versionName = "0.10"
+        versionCode = 11
+        versionName = "0.11"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     // versão "release" abre bem mais rápido que a de depuração; assina com a mesma chave de sempre

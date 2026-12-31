@@ -476,7 +476,7 @@ private fun More(go: (String) -> Unit, switchProfile: () -> Unit) {
             Entry(IList, "Todos os animes", "O catálogo inteiro") { go("todos") }
         }
         Spacer(Modifier.weight(1f))
-        Text("BUILD 0.10 - Capivara", color = Color(0xFF555555), fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+        Text("BUILD 0.11 - Capivara", color = Color(0xFF555555), fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
 }
 
