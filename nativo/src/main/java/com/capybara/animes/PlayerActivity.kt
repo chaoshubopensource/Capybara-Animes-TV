@@ -194,7 +194,9 @@ class PlayerActivity : ComponentActivity() {
             stopUrl = stop
             waiting = wantAss
             val item = MediaItem.Builder().setUri(url)
-            if (url.substringBefore('?').endsWith(".m3u8", true)) item.setMimeType(MimeTypes.APPLICATION_M3U8)
+            val path0 = url.substringBefore('?').lowercase()
+            val hls = path0.endsWith(".m3u8") || (!path0.endsWith(".mp4") && !path0.endsWith(".mkv") && Repo.isPlaylist(url))
+            if (hls) item.setMimeType(MimeTypes.APPLICATION_M3U8)
             if (sub.isNotEmpty()) {
                 // legenda simples: só aparece se o .ass falhar
                 val vtt = sub.replace(Regex("(/Subtitles/\\d+/(?:\\d+/)?Stream)\\.(?:ass|ssa|srt)", RegexOption.IGNORE_CASE), "$1.vtt")
@@ -397,10 +399,10 @@ class PlayerActivity : ComponentActivity() {
             ) { p?.seekTo((skip.end * 1000).toLong()) }
 
             if (controls) {
-                RoundIcon(IBack, Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 26.dp), size = 48, bg = Color.Transparent) { finish() }
+                RoundIcon(IBack, Modifier.align(Alignment.TopStart).padding(start = 36.dp, top = 24.dp), size = 54, bg = Color.Transparent) { finish() }
                 Text(
                     if (a.movie) a.name else "$number. ${episode.ifEmpty { "Episódio $number" }}",
-                    color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, fontFamily = FONT, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontFamily = FONT, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.align(Alignment.TopCenter).padding(start = 110.dp, end = 110.dp, top = 36.dp)
                 )
                 if (!busy) Icon(
@@ -409,7 +411,7 @@ class PlayerActivity : ComponentActivity() {
                         if (p != null) p.playWhenReady = !p.playWhenReady
                         playing = !playing
                         touched++
-                    }.padding(16.dp).size(50.dp)
+                    }.padding(14.dp).size(72.dp)
                 )
                 Column(Modifier.align(Alignment.BottomCenter).padding(start = 48.dp, end = 48.dp, bottom = 14.dp)) {
                     val shown = if (drag >= 0) drag else if (total > 0) (now.toFloat() / total).coerceIn(0f, 1f) else 0f
@@ -438,13 +440,13 @@ class PlayerActivity : ComponentActivity() {
                             Text("Próximo episódio", color = Color.White, fontSize = 14.sp, fontFamily = FONT)
                             Icon(IRight, null, tint = Color.White, modifier = Modifier.padding(start = 6.dp).size(18.dp))
                         }
-                        Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                            RoundIcon(IGear, size = 46, bg = Color.Transparent) { options = "menu" }
-                            RoundIcon(ICast, size = 46, bg = Color.Transparent) {
+                        Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RoundIcon(IGear, size = 50, bg = Color.Transparent) { options = "menu" }
+                            RoundIcon(ICast, size = 50, bg = Color.Transparent) {
                                 runCatching { startActivity(android.content.Intent("android.settings.CAST_SETTINGS")) }
                             }
-                            RoundIcon(IAspect, size = 46, bg = Color.Transparent) { zoom = !zoom; touched++ }
-                            if (Build.VERSION.SDK_INT >= 26) RoundIcon(IPip, size = 46, bg = Color.Transparent) { controls = false; miniPlayer() }
+                            RoundIcon(IAspect, size = 50, bg = Color.Transparent) { zoom = !zoom; touched++ }
+                            if (Build.VERSION.SDK_INT >= 26) RoundIcon(IPip, size = 50, bg = Color.Transparent) { controls = false; miniPlayer() }
                         }
                     }
                 }
@@ -473,10 +475,11 @@ class PlayerActivity : ComponentActivity() {
                     }
                     when (options) {
                         "menu" -> {
-                            Option("HD   Qualidade - (${p?.videoSize?.height ?: 0}p)", false) { options = "quality" }
-                            Option("▷    Velocidade", false) { options = "speed" }
-                            if (sources.size > 1) Option("♪    Áudio - (${sources.getOrNull(current)?.audio.orEmpty()})", false) { options = "audio" }
-                            if (sources.any { it.sub.isNotEmpty() }) Option(if (subOn) "CC   Legenda: ligada" else "CC   Legenda: desligada", false) {
+                            val h = p?.videoSize?.height ?: 0
+                            Option("Qualidade - (${if (h > 0) "${h}p" else "Automática"})", false, IHd) { options = "quality" }
+                            Option("Velocidade", false, ISpeed) { options = "speed" }
+                            if (sources.size > 1) Option("Áudio - (${sources.getOrNull(current)?.audio.orEmpty()})", false, IAudio) { options = "audio" }
+                            if (sources.any { it.sub.isNotEmpty() }) Option(if (subOn) "Legenda: ligada" else "Legenda: desligada", false, ICc) {
                                 subOn = !subOn
                                 Store.setSub(sources.getOrNull(current)?.audio == "Dublado", subOn)
                                 p?.let { subtitles(it) }
@@ -537,8 +540,10 @@ class PlayerActivity : ComponentActivity() {
     )
 
     @Composable
-    private fun Option(text: String, on: Boolean, onClick: () -> Unit) = Text(
-        text, color = if (on) accent else Color.White, fontSize = 15.sp, fontFamily = FONT,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 28.dp, vertical = 14.dp)
-    )
+    private fun Option(text: String, on: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, onClick: () -> Unit) = Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) Icon(icon, null, tint = Color.White, modifier = Modifier.padding(end = 18.dp).size(24.dp))
+        Text(text, color = if (on) accent else Color.White, fontSize = 15.sp, fontFamily = FONT)
+    }
 }

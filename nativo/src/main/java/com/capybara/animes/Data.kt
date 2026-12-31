@@ -508,6 +508,24 @@ object Repo {
             afEpisodes(a).filter { it.optInt("season", 1) == season }
                 .map { Episode(it.optInt("number"), it.str("title"), it.str("synopsis"), it.str("still_src")) }
         }.getOrDefault(emptyList())
+        if (a.tmdb == 0 && season == 1) {
+            val x = extra(a)
+            if (!x.sequel && x.view.tmdb > 0) {
+                // fotos, nome e duração do TMDB, mas só dos episódios que o AnimeFire tem
+                val more = runCatching {
+                    JSONObject(http("https://api.themoviedb.org/3/tv/${x.view.tmdb}/season/1?api_key=$TMDB_KEY&language=pt-BR"))
+                        .optJSONArray("episodes").objects().associateBy { it.optInt("episode_number") }
+                }.getOrDefault(emptyMap())
+                list = list.map { e ->
+                    val t = more[e.number] ?: return@map e
+                    val still = t.str("still_path")
+                    Episode(
+                        e.number, e.title.ifEmpty { t.str("name") }, e.overview,
+                        if (still.isEmpty()) e.image else "https://image.tmdb.org/t/p/w500$still", t.optInt("runtime")
+                    )
+                }
+            }
+        }
         list = list.distinctBy { it.number }
         if (list.isNotEmpty()) synchronized(episodeCache) { episodeCache[key] = list }
         list
@@ -542,7 +560,10 @@ object Repo {
         val numeric = eps.any { it.opt("season") is Number }
         val hit = eps.firstOrNull { if (numeric) it.optInt("season") == season && it.optInt("number") == number else season == 1 && it.optInt("number") == number }
             ?: return emptyList()
-        return af("/episode/${hit.str("id")}?v=3").optJSONArray("streams").objects().map {
+        return af("/episode/${hit.str("id")}?v=3").optJSONArray("streams").objects()
+            // várias resoluções do mesmo áudio vêm separadas: a maior primeiro
+            .sortedByDescending { it.optJSONArray("qualities")?.optString(0).orEmpty().filter(Char::isDigit).toIntOrNull() ?: 0 }
+            .map {
             val audio = if (it.str("audio").contains("dub", true)) "Dublado" else "Japonês"
             Source(audio, it.str("url"), "")
         }.filter { it.url.startsWith("http") }.distinctBy { it.audio }
@@ -609,6 +630,73 @@ object Repo {
         val auto = if (manual.any { it.audio == "Dublado" }) emptyList()
         else runCatching { afSources(a, season, number) }.getOrDefault(emptyList())
         (manual + auto.filter { x -> manual.none { it.audio == x.audio } }).sortedBy { if (it.audio == "Dublado") 0 else 1 }
+    }
+
+    /** o link do AnimeFire vem disfarçado (.jpg) e pode ser uma playlist HLS: olha o começo do arquivo */
+    suspend fun isPlaylist(url: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = 4000
+            c.readTimeout = 4000
+            c.setRequestProperty("Range", "bytes=0-63")
+            try {
+                c.inputStream.use { input ->
+                    val buffer = ByteArray(64)
+                    var size = 0
+                    while (size < buffer.size) {
+                        val n = input.read(buffer, size, buffer.size - size)
+                        if (n < 0) break
+                        size += n
+                    }
+                    String(buffer, 0, size).trimStart('\uFEFF', ' ', '\r', '\n').startsWith("#EXTM3U")
+                }
+            } finally {
+                c.disconnect()
+            }
+        }.getOrDefault(false)
+    }
+
+    // ---- quem só existe no AnimeFire: completa com o TMDB (nome, sinopse, gêneros, fotos) ----
+    private val extras = java.util.concurrent.ConcurrentHashMap<String, Extra>()
+    private val SEQUEL = Regex("(?i)(season|temporada|part|cour)\\b|\\s(\\d+|II|III|IV)\\s*(\\(.*\\))?$")
+
+    class Extra(val view: Anime, val title: String, val sequel: Boolean)
+
+    suspend fun extra(a: Anime): Extra = withContext(Dispatchers.IO) {
+        if (a.tmdb > 0) return@withContext Extra(a, a.name, false)
+        extras[a.name]?.let { return@withContext it }
+        val names = (listOf(a.name) + a.alt).map { it.replace(Regex("(?i)\\s*\\((dublado|legendado)\\)"), "").trim() }.filter { it.isNotEmpty() }.distinct()
+        val sequel = names.any { SEQUEL.containsMatchIn(it) }
+        val found = runCatching {
+            val wanted = names.map { loose(it).replace(" ", "") }.toSet()
+            var id = 0
+            for (n in names.map { it.replace(Regex("(?i)\\s*(\\d+(st|nd|rd|th) season|season \\d+|part \\d+)"), "") }.distinct().take(3)) {
+                val list = JSONObject(http("https://api.themoviedb.org/3/search/tv?api_key=$TMDB_KEY&language=pt-BR&query=${Uri.encode(n)}"))
+                    .optJSONArray("results").objects().filter { r ->
+                        val g = r.optJSONArray("genre_ids")
+                        r.str("original_language") in setOf("ja", "zh", "ko") && g != null && (0 until g.length()).any { g.optInt(it) == 16 }
+                    }
+                // nome igual, ou o único anime que a busca achou
+                val hit = list.firstOrNull { loose(it.str("name")).replace(" ", "") in wanted || loose(it.str("original_name")).replace(" ", "") in wanted }
+                    ?: list.singleOrNull()
+                if (hit != null) { id = hit.optInt("id"); break }
+            }
+            if (id == 0) return@runCatching Extra(a, a.name, sequel)
+            val o = JSONObject(http("https://api.themoviedb.org/3/tv/$id?api_key=$TMDB_KEY&language=pt-BR"))
+            val overview = o.str("overview").ifEmpty {
+                JSONObject(http("https://api.themoviedb.org/3/tv/$id?api_key=$TMDB_KEY&language=en-US")).str("overview")
+            }
+            val back = o.str("backdrop_path")
+            val view = a.copy(
+                tmdb = id, overview = overview,
+                year = o.str("first_air_date").take(4).ifEmpty { a.year },
+                genres = o.optJSONArray("genres").objects().map { it.str("name") },
+                backdrop = if (back.isEmpty()) a.backdrop else "https://image.tmdb.org/t/p/w1280$back"
+            )
+            Extra(view, if (sequel) a.name else o.str("name").ifEmpty { a.name }, sequel)
+        }.getOrNull() ?: return@withContext Extra(a, a.name, sequel) // sem internet: tenta de novo depois
+        extras[a.name] = found
+        found
     }
 
     private fun isServer(url: String) = Regex("anistream\\.biz/videos/[^?]+\\.m3u8", RegexOption.IGNORE_CASE).containsMatchIn(url)

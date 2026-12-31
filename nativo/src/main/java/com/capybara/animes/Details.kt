@@ -59,8 +59,12 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
     var season by rememberSaveable(a.name) { mutableIntStateOf(cont?.s ?: 1) }
     var audio by rememberSaveable(a.name) { mutableStateOf("") }
     var talk by remember { mutableStateOf<Triple<String, String, String>?>(null) }
-    val logo by produceState("", a.name) { value = Repo.logo(ctx, a) }
-    val meta by produceState(Repo.Info(), a.name) { value = Repo.info(a) }
+    // pra quem só existe no AnimeFire, "d" traz os dados do TMDB ("a" continua sendo a chave)
+    val extra by produceState(if (a.tmdb > 0) Repo.Extra(a, a.name, false) else null, a.name) { if (value == null) value = Repo.extra(a) }
+    val d = extra?.view ?: a
+    val title = extra?.title ?: a.name
+    val logo by produceState("", a.name, extra != null) { if (extra != null) value = Repo.logo(ctx, d) }
+    val meta by produceState(Repo.Info(), a.name, extra != null) { if (extra != null) value = Repo.info(d) }
     var follow by remember(a.name) { mutableStateOf(Follow.has(ctx, a.name)) }
     val comments by produceState(0, a.name, talk) { runCatching { value = Repo.commentCount(ctx, thAnime(a)) } }
     var picking by remember { mutableStateOf(false) }
@@ -69,7 +73,8 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
         if (a.tmdb == 0 && a.afId.isNotEmpty()) value = Repo.afSeasons(a).coerceAtLeast(1)
     }
     val dubbed by produceState(emptySet<Int>(), a.name, seasons, picking) {
-        if (picking) for (s in 1..seasons) {
+        if (a.movie) return@produceState
+        if (picking || seasons == 1) for (s in 1..seasons) {
             if (s !in value && runCatching { Repo.sources(ctx, a, s, 1) }.getOrDefault(emptyList()).any { it.audio == "Dublado" }) value = value + s
         }
     }
@@ -77,9 +82,9 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
         value = null
         if (!a.movie) value = runCatching { Repo.episodes(a, season) }.getOrDefault(emptyList())
     }
-    val suggestions = remember(a) {
-        val g = a.genres - "Animação"
-        lib.all.asSequence().filter { it !== a && it.poster.isNotEmpty() }
+    val suggestions = remember(d) {
+        val g = d.genres - "Animação"
+        lib.all.asSequence().filter { it.name != a.name && it.poster.isNotEmpty() }
             .map { x -> x to x.genres.count { it in g } * 10 + x.rating }
             .filter { it.second >= 10 }.sortedByDescending { it.second }.take(14).map { it.first }.toList()
     }
@@ -87,14 +92,32 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
     val liked = remember(version, a) { a.name in Store.likes() }
     var newest by rememberSaveable(a.name) { mutableStateOf(false) }
     val resume = { play(a, cont?.s ?: 1, cont?.n ?: 1, cont?.t ?: -1, audio) }
-    val height = (LocalConfiguration.current.screenWidthDp * 1.15f).dp
+    val height = (LocalConfiguration.current.screenWidthDp * 1.02f).dp
+    // a capa vai até o topo, por trás da barra de status
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val top = remember {
+        val id = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
+        with(density) { (if (id > 0) ctx.resources.getDimensionPixelSize(id) else 0).toDp() }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val window = (ctx as android.app.Activity).window
+        @Suppress("DEPRECATION") val before = window.decorView.systemUiVisibility
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = before or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        onDispose {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = before
+            window.statusBarColor = android.graphics.Color.parseColor("#111111")
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Box(Modifier.fillMaxWidth().height(height)) {
-                    Picture(img(a.poster.ifEmpty { a.backdrop }, "w780"), Modifier.fillMaxSize())
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x88000000), 0.2f to Color.Transparent, 0.62f to Color.Transparent, 1f to BG)))
+                    Picture(img(a.poster.ifEmpty { d.backdrop }, "w780"), Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x99000000), 0.25f to Color.Transparent, 0.55f to Color.Transparent, 0.8f to Color(0x99111111), 1f to BG)))
                     Row(
                         Modifier.align(Alignment.BottomStart).padding(start = 18.dp).clip(CircleShape).background(accent)
                             .clickable { resume() }.padding(horizontal = 22.dp, vertical = 13.dp),
@@ -108,35 +131,36 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
             item {
                 Column(Modifier.padding(horizontal = 18.dp)) {
                     if (logo.isNotEmpty()) coil.compose.AsyncImage(
-                        logo, a.name, Modifier.padding(top = 12.dp).fillMaxWidth(0.8f).height(90.dp),
+                        logo, title, Modifier.padding(top = 12.dp).fillMaxWidth(0.75f).height(80.dp),
                         alignment = Alignment.CenterStart, contentScale = androidx.compose.ui.layout.ContentScale.Fit
-                    ) else Text(a.name, color = Color.White, fontSize = if (a.name.length > 40) 21.sp else 29.sp, lineHeight = if (a.name.length > 40) 26.sp else 33.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 12.dp))
-                    val info = listOf(a.genres.filter { it != "Animação" }.take(3).joinToString(", "), a.year).filter { it.isNotEmpty() }.joinToString(" • ")
-                    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ) else Text(title, color = Color.White, fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FONT, modifier = Modifier.padding(top = 12.dp))
+                    val info = listOf(d.genres.filter { it != "Animação" }.take(3).joinToString(", "), d.year).filter { it.isNotEmpty() }.joinToString(" • ")
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (meta.age.isNotEmpty()) Badge(meta.age, when (meta.age) {
                             "L" -> Color(0xFF00A859); "10" -> Color(0xFF0095DA); "12" -> Color(0xFFE5B000)
-                            "14" -> Color(0xFFF5821F); "16" -> Color(0xFFDA251C); else -> Color(0xFF444444)
+                            "14" -> Color(0xFFF5821F); "16" -> Color(0xFFDA251C); else -> Color(0xFF222222)
                         })
-                        if (meta.day.isNotEmpty()) Badge("▦ " + meta.day, Color(0xFF068AC7))
-                        Text(info, color = GRAY, fontSize = 14.sp)
+                        if (meta.day.isNotEmpty()) Badge(meta.day, Color(0xFF068AC7), ICalendar)
+                        Text(info, color = GRAY, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                         Action(IChat, "Comentários", false, comments) { talk = Triple(thAnime(a), "Comentários", a.name) }
                         Action(if (liked) IThumbFull else IThumb, if (liked) "Curtido" else "Curtir", liked) { Store.toggleLike(a.name) }
                         Action(if (inList) IHeartFull else IHeart, if (inList) "Favoritado" else "Favoritar", inList) { Store.toggleList(a.name) }
                     }
-                    if (a.overview.isNotEmpty()) Text(
-                        a.overview, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp,
+                    if (d.overview.isNotEmpty()) Text(
+                        d.overview, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp,
                         maxLines = if (full) 60 else 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { full = !full }
                     )
-                    if (a.overview.length > 180) Icon(IDown, "Mais", tint = Color.White, modifier = Modifier.align(Alignment.CenterHorizontally)
+                    if (d.overview.length > 180) Icon(IDown, "Mais", tint = Color.White, modifier = Modifier.align(Alignment.CenterHorizontally)
                         .padding(top = 6.dp).clickable { full = !full }.padding(8.dp).size(30.dp).rotate(if (full) 180f else 0f))
                 }
             }
             if (!a.movie) {
                 item {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Selector("Temporada $season" + (if (audio.isEmpty()) "" else " · $audio"), IDown) { picking = true }
+                        if (seasons > 1 || dubbed.isNotEmpty()) Selector("Temporada $season" + (if (audio.isEmpty()) "" else " · $audio"), IDown) { picking = true }
+                        else Spacer(Modifier.width(1.dp))
                         Selector(if (newest) "Recentes" else "Antigos", ISort) { newest = !newest }
                     }
                 }
@@ -150,13 +174,13 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val done = "${a.name}::$season::${e.number}" in seen
-                            Box(Modifier.fillMaxWidth(0.34f).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(S2)) {
-                                Picture(img(e.image.ifEmpty { a.backdrop }, "w300"), Modifier.fillMaxSize())
+                            Box(Modifier.fillMaxWidth(0.31f).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(S2)) {
+                                Picture(img(e.image.ifEmpty { d.backdrop.ifEmpty { a.poster } }, "w300"), Modifier.fillMaxSize())
                                 if (done) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(accent))
                             }
                             Column(Modifier.padding(start = 12.dp).weight(1f)) {
                                 Text(
-                                    "${e.number}. ${e.title.ifEmpty { "Episódio ${e.number}" }}", color = Color.White, fontSize = 15.sp,
+                                    "${e.number}. ${e.title.ifEmpty { "Episódio ${e.number}" }}", color = Color.White, fontSize = 14.sp, lineHeight = 18.sp,
                                     fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis
                                 )
                                 if (e.minutes > 0) Text("${e.minutes} minutos", color = GRAY, fontSize = 13.sp)
@@ -171,14 +195,14 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
             if (suggestions.isNotEmpty()) item { PosterRow("Talvez você goste", suggestions, open) }
             item { Spacer(Modifier.height(30.dp)) }
         }
-        RoundIcon(IBack, Modifier.padding(12.dp), size = 42, onClick = back)
-        if (!a.movie) RoundIcon(if (follow) IBellFull else IBell, Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 64.dp), size = 42) {
+        RoundIcon(IBack, Modifier.padding(start = 6.dp, top = top + 6.dp), size = 46, bg = Color.Transparent, onClick = back)
+        if (!a.movie) RoundIcon(if (follow) IBellFull else IBell, Modifier.align(Alignment.TopEnd).padding(top = top + 6.dp, end = 56.dp), size = 46, bg = Color.Transparent) {
             follow = !follow
             Follow.set(ctx, a, follow)
             android.widget.Toast.makeText(ctx, if (follow) "Você está seguindo este título." else "Você deixou de seguir este título.", android.widget.Toast.LENGTH_SHORT).show()
         }
-        RoundIcon(IShare, Modifier.align(Alignment.TopEnd).padding(12.dp), size = 42) {
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Assista ${a.name} no Capybara Animes!")
+        RoundIcon(IShare, Modifier.align(Alignment.TopEnd).padding(top = top + 6.dp, end = 6.dp), size = 46, bg = Color.Transparent) {
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Assista $title no Capybara Animes!")
             ctx.startActivity(Intent.createChooser(send, null))
         }
     }
@@ -210,10 +234,13 @@ fun Details(lib: Library, a: Anime, play: Play, open: (Anime) -> Unit, back: () 
 }
 
 @Composable
-private fun Badge(text: String, color: Color) = Text(
-    text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-    modifier = Modifier.padding(end = 8.dp).clip(RoundedCornerShape(6.dp)).background(color).padding(horizontal = 8.dp, vertical = 3.dp)
-)
+private fun Badge(text: String, color: Color, icon: ImageVector? = null) = Row(
+    Modifier.padding(end = 8.dp).clip(RoundedCornerShape(6.dp)).background(color).padding(horizontal = 7.dp, vertical = 2.dp),
+    verticalAlignment = Alignment.CenterVertically
+) {
+    if (icon != null) Icon(icon, null, tint = Color.White, modifier = Modifier.padding(end = 4.dp).size(13.dp))
+    Text(text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+}
 
 @Composable
 private fun Action(icon: ImageVector, text: String, on: Boolean, count: Int = 0, click: () -> Unit) {
