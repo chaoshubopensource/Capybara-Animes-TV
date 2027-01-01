@@ -3,6 +3,8 @@ package com.capybara.animes
 import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -520,7 +522,7 @@ object Repo {
         var list = emptyList<Episode>()
         if (a.tmdb > 0) list = runCatching {
             JSONObject(http("https://api.themoviedb.org/3/tv/${a.tmdb}/season/$season?api_key=$TMDB_KEY&language=pt-BR"))
-                .optJSONArray("episodes").objects().map {
+                .optJSONArray("episodes").objects().filter(::aired).map {
                     val still = it.str("still_path")
                     Episode(
                         it.optInt("episode_number"), it.str("name"), it.str("overview"),
@@ -555,6 +557,142 @@ object Repo {
         list
     }
 
+    /** episódio que já foi ao ar (o TMDB lista também os que ainda vão sair) */
+    private fun aired(e: JSONObject): Boolean {
+        val date = e.str("air_date")
+        if (date.isEmpty()) return e.str("still_path").isNotEmpty()
+        return date <= java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+    }
+
+    // ---- novos episódios (AniList diz o que saiu; só entra o que já tem vídeo) ----
+    class News(
+        val anime: String, val season: Int, val number: Int, val title: String,
+        val image: String, val audio: String, val at: Long
+    ) {
+        val dubbed get() = audio.contains("dublado", true)
+    }
+
+    private const val NEWS_TTL = 60 * 60_000L
+    private val SEASON_END = Regex("(?i)\\s*(\\b\\d+(st|nd|rd|th) season\\b|\\bseason \\d+\\b|\\bpart \\d+\\b|\\bcour \\d+\\b|\\s[2-9]$|\\s(ii|iii|iv)$).*$")
+
+    fun savedNews(ctx: Context): List<News> = runCatching {
+        JSONArray(File(ctx.filesDir, "novos.json").readText()).objects().map {
+            News(it.str("anime"), it.optInt("s"), it.optInt("n"), it.str("title"), it.str("image"), it.str("audio"), it.optLong("at"))
+        }
+    }.getOrDefault(emptyList())
+
+    suspend fun news(ctx: Context, lib: Library): List<News> = withContext(Dispatchers.IO) {
+        val file = File(ctx.filesDir, "novos.json")
+        val old = savedNews(ctx)
+        if (old.isNotEmpty() && System.currentTimeMillis() - file.lastModified() < NEWS_TTL) return@withContext old
+        val found = runCatching { findNews(ctx, lib) }.getOrDefault(emptyList())
+        if (found.isEmpty()) return@withContext old
+        runCatching {
+            val out = JSONArray()
+            found.forEach {
+                out.put(JSONObject().put("anime", it.anime).put("s", it.season).put("n", it.number).put("title", it.title)
+                    .put("image", it.image).put("audio", it.audio).put("at", it.at))
+            }
+            file.writeText(out.toString())
+        }
+        found
+    }
+
+    private suspend fun findNews(ctx: Context, lib: Library): List<News> {
+        val now = System.currentTimeMillis() / 1000
+        val query = "query($" + "f:Int,$" + "t:Int){Page(perPage:50){airingSchedules(airingAt_greater:$" + "f,airingAt_lesser:$" +
+            "t,sort:TIME_DESC){airingAt media{isAdult popularity countryOfOrigin title{romaji english native}}}}}"
+        val body = JSONObject().put("query", query).put("variables", JSONObject().put("f", now - 8 * 86400).put("t", now - 3600))
+        val list = JSONObject(http("https://graphql.anilist.co", body.toString())).getJSONObject("data")
+            .getJSONObject("Page").optJSONArray("airingSchedules").objects()
+        fun key(t: String) = loose(t).replace(" ", "")
+        val index = HashMap<String, Anime>()
+        lib.all.forEach { a ->
+            if (!a.movie) (listOf(a.name) + a.alt).forEach { t ->
+                val k = key(t)
+                val other = index[k]
+                if (k.isNotEmpty() && (other == null || (other.tmdb == 0 && a.tmdb > 0))) index[k] = a
+            }
+        }
+        val hits = LinkedHashMap<String, Pair<Anime, Long>>()
+        for (x in list) {
+            val m = x.optJSONObject("media") ?: continue
+            if (m.optBoolean("isAdult") || m.str("countryOfOrigin") != "JP" || m.optInt("popularity") < 2000) continue
+            val t = m.optJSONObject("title") ?: continue
+            val titles = listOf(t.str("english"), t.str("romaji"), t.str("native")).filter { it.isNotEmpty() }
+            val a = titles.firstNotNullOfOrNull { index[key(it)] }
+                ?: titles.firstNotNullOfOrNull { index[key(it.replace(SEASON_END, ""))] }
+                ?: continue
+            hits.putIfAbsent(a.name, a to x.optLong("airingAt") * 1000)
+            if (hits.size >= 16) break
+        }
+        // de 4 em 4, pra ir rápido sem afogar os servidores
+        return hits.values.chunked(4).flatMap { group ->
+            kotlinx.coroutines.coroutineScope {
+                group.map { (a, at) -> async(Dispatchers.IO) { runCatching { newsOf(ctx, a, at) }.getOrDefault(emptyList()) } }.awaitAll()
+            }.flatten()
+        }.sortedByDescending { it.at }
+    }
+
+    private suspend fun newsOf(ctx: Context, a: Anime, at: Long): List<News> {
+        val view = extra(a).view
+        if (view.tmdb <= 0) return emptyList()
+        fun api(path: String) = JSONObject(http("https://api.themoviedb.org/3/tv/${view.tmdb}$path?api_key=$TMDB_KEY&language=pt-BR"))
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        fun near(e: JSONObject) = e.str("air_date").let { it.isNotEmpty() && kotlin.math.abs(day.parse(it)!!.time - at) < 6 * 86_400_000L }
+        val tv = api("")
+        val episode = tv.optJSONObject("last_episode_to_air")?.takeIf(::near)
+            ?: tv.optJSONArray("seasons").objects().map { it.optInt("season_number") }.filter { it > 0 }.sortedDescending().take(2)
+                .firstNotNullOfOrNull { s -> api("/season/$s").optJSONArray("episodes").objects().lastOrNull(::near) }
+            ?: return emptyList()
+        val season = episode.optInt("season_number")
+        var number = episode.optInt("episode_number")
+
+        // o último que saiu pode ainda não ter vídeo: aí mostra o anterior
+        var sources = sources(ctx, a, season, number)
+        if (sources.isEmpty() && number > 1) sources = sources(ctx, a, season, --number)
+        if (sources.isEmpty()) return emptyList()
+
+        fun card(n: Int, audio: String, time: Long): News {
+            val e = if (n == episode.optInt("episode_number")) episode
+                else runCatching { api("/season/$season/episode/$n") }.getOrDefault(JSONObject())
+            val still = e.str("still_path")
+            val image = if (still.isEmpty()) view.backdrop.ifEmpty { a.poster } else "https://image.tmdb.org/t/p/w500$still"
+            return News(a.name, season, n, e.str("name"), image, audio, time)
+        }
+
+        val dub = sources.firstOrNull { it.audio.contains("dublado", true) }
+        if (dub != null) return listOf(card(number, dub.audio, at))
+        val out = arrayListOf(card(number, sources.first().audio, at))
+        // a dublagem costuma vir semanas depois: procura o último episódio dublado
+        val af = runCatching { afEpisodes(a) }.getOrDefault(emptyList())
+        val links = runCatching { JSONObject(File(ctx.filesDir, "links.json").readText()) }.getOrDefault(JSONObject())
+        val key = plain(a.name).replace(Regex("\\s+"), " ")
+        fun dubbed(n: Int): Boolean =
+            links.optJSONArray("$key::S$season::E$n").objects().any { it.str("audio").contains("dublado", true) } ||
+                runCatching { afStreams(af, season, n).any { it.audio == "Dublado" } }.getOrDefault(false)
+        if (number > 1 && dubbed(1)) {
+            var low = 1
+            var high = number - 1
+            while (low < high) {
+                val mid = (low + high + 1) / 2
+                if (dubbed(mid)) low = mid else high = mid - 1
+            }
+            // quando o dublado avança, ele volta pro começo da fileira
+            val prefs = ctx.getSharedPreferences("dubs", Context.MODE_PRIVATE)
+            val before = prefs.getString("$key::$season", null)?.split('|')
+            val last = before?.getOrNull(0)?.toIntOrNull()
+            val time = when {
+                last == null -> at - 1
+                low > last -> System.currentTimeMillis()
+                else -> before.getOrNull(1)?.toLongOrNull() ?: (at - 1)
+            }
+            prefs.edit().putString("$key::$season", "$low|$time").apply()
+            out.add(card(low, "Dublado", time))
+        }
+        return out
+    }
+
     // ---- AnimeFire (mesma fonte automática do site) ----
     private var afList: List<JSONObject>? = null
 
@@ -579,8 +717,9 @@ object Repo {
         runCatching { afEpisodes(a).maxOfOrNull { it.optInt("season", 1) } ?: 1 }.getOrDefault(1)
     }
 
-    private fun afSources(a: Anime, season: Int, number: Int): List<Source> {
-        val eps = afEpisodes(a)
+    private fun afSources(a: Anime, season: Int, number: Int) = afStreams(afEpisodes(a), season, number)
+
+    private fun afStreams(eps: List<JSONObject>, season: Int, number: Int): List<Source> {
         val numeric = eps.any { it.opt("season") is Number }
         val hit = eps.firstOrNull { if (numeric) it.optInt("season") == season && it.optInt("number") == number else season == 1 && it.optInt("number") == number }
             ?: return emptyList()
@@ -597,6 +736,7 @@ object Repo {
     private var token = ""
     private var tokenAt = 0L
 
+    @Synchronized
     private fun idToken(ctx: Context): String {
         if (token.isNotEmpty() && System.currentTimeMillis() - tokenAt < 50 * 60_000L) return token
         val prefs = ctx.getSharedPreferences("capy", Context.MODE_PRIVATE)

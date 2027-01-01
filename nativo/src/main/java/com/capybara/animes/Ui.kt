@@ -115,13 +115,13 @@ fun Picture(url: String, modifier: Modifier, scale: ContentScale = ContentScale.
 
 @Composable
 fun Title(text: String) = Text(
-    text, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold,
-    modifier = Modifier.padding(start = 16.dp, top = 26.dp, bottom = 12.dp, end = 16.dp)
+    text, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold,
+    modifier = Modifier.padding(start = 19.dp, top = 20.dp, bottom = 10.dp, end = 19.dp)
 )
 
 @Composable
 fun Poster(a: Anime, modifier: Modifier, open: (Anime) -> Unit) {
-    Box(modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(S2).clickable { open(a) }, Alignment.Center) {
+    Box(modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(7.dp)).background(S2).clickable { open(a) }, Alignment.Center) {
         if (a.poster.isEmpty()) Text(a.name, color = GRAY, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(6.dp))
         else Picture(img(a.poster, "w342"), Modifier.fillMaxSize())
     }
@@ -129,10 +129,10 @@ fun Poster(a: Anime, modifier: Modifier, open: (Anime) -> Unit) {
 
 @Composable
 fun PosterRow(title: String, list: List<Anime>, open: (Anime) -> Unit) {
-    val w = (LocalConfiguration.current.screenWidthDp * 0.27f).dp
+    val w = (LocalConfiguration.current.screenWidthDp * 0.255f).dp
     Column {
         Title(title)
-        LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 19.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             items(list) { Poster(it, Modifier.width(w), open) }
         }
     }

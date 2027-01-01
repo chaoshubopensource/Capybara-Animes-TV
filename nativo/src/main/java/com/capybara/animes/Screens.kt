@@ -170,7 +170,7 @@ private fun Main(lib: Library, manual: Pair<Set<String>, Set<String>>, play: Pla
                 }
             }
         }
-        if (tabs) Row(Modifier.fillMaxWidth().height(62.dp).background(BG)) {
+        if (tabs) Row(Modifier.fillMaxWidth().height(64.dp).background(BG)) {
             listOf(Triple("inicio", "Início", IHome), Triple("lista", "Favoritos", IHeart), Triple("perfil", "Mais", IMenu))
                 .forEach { (id, name, icon) ->
                     val on = id == screen
@@ -179,8 +179,8 @@ private fun Main(lib: Library, manual: Pair<Set<String>, Set<String>>, play: Pla
                         Modifier.weight(1f).fillMaxHeight().clickable { tab(id) },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(icon, null, tint = c, modifier = Modifier.size(25.dp))
-                        Text(name, color = c, fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
+                        Icon(icon, null, tint = c, modifier = Modifier.size(23.dp))
+                        Text(name, color = c, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
                     }
                 }
         }
@@ -190,11 +190,11 @@ private fun Main(lib: Library, manual: Pair<Set<String>, Set<String>>, play: Pla
 @Composable
 private fun Header(search: () -> Unit, profile: () -> Unit) {
     Store.version
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 19.dp, end = 15.dp, top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         // 5 toques seguidos no logo abrem o painel admin
         val ctx = androidx.compose.ui.platform.LocalContext.current
         val taps = remember { mutableListOf<Long>() }
-        Image(painterResource(R.drawable.logo), null, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).clickable {
+        Image(painterResource(R.drawable.logo), null, Modifier.size(33.dp).clip(RoundedCornerShape(8.dp)).clickable {
             val now = System.currentTimeMillis()
             taps.removeAll { now - it > 3000 }
             taps.add(now)
@@ -204,7 +204,7 @@ private fun Header(search: () -> Unit, profile: () -> Unit) {
             }
         })
         Spacer(Modifier.weight(1f))
-        Icon(ISearch, "Buscar", tint = Color.White, modifier = Modifier.clip(CircleShape).clickable(onClick = search).padding(8.dp).size(27.dp))
+        Icon(ISearch, "Buscar", tint = Color.White, modifier = Modifier.clip(CircleShape).clickable(onClick = search).padding(8.dp).size(26.dp))
         Spacer(Modifier.width(10.dp))
         Avatar(if (Store.me.id == GUEST.id) Store.guest().avatar else Store.me.avatar, 38, Modifier.clip(CircleShape).clickable(onClick = profile))
     }
@@ -236,20 +236,31 @@ private fun Home(lib: Library, manual: Pair<Set<String>, Set<String>>, play: Pla
     val featured = remember(lib) { popular.filter { it.overview.isNotEmpty() }.randomOrNull() }
     val forYou = remember(lib) { lib.all.filter { it.poster.isNotEmpty() && it.rating >= 7.5 }.shuffled().take(20) }
     var removing by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    val news by produceState(remember { Repo.savedNews(ctx) }, lib) { value = Repo.news(ctx, lib) }
     val screen = LocalConfiguration.current.screenWidthDp
-    val pad = PaddingValues(horizontal = 16.dp)
+    val pad = PaddingValues(horizontal = 19.dp)
     LazyColumn(Modifier.fillMaxSize()) {
         if (popular.isNotEmpty()) item {
             Title("Em alta")
-            LazyRow(contentPadding = pad, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(popular) { a -> Wide(a, Modifier.width((screen * 0.64f).dp), open) }
+            LazyRow(contentPadding = pad, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                items(popular) { a -> Wide(a, Modifier.width((screen * 0.6f).dp), open) }
+            }
+        }
+        val fresh = news.mapNotNull { n -> lib.byName[n.anime]?.let { n to it } }
+        if (fresh.isNotEmpty()) item {
+            Title("Novos episódios")
+            LazyRow(contentPadding = pad, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                items(fresh) { (n, a) ->
+                    NewsCard(a, n, Modifier.width((screen * 0.45f).dp)) { play(a, n.season, n.number, -1, n.audio) }
+                }
             }
         }
         if (cont.isNotEmpty()) item {
             Title("Continue assistindo")
-            LazyRow(contentPadding = pad, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyRow(contentPadding = pad, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 items(cont, key = { it.second.name }) { (c, a) ->
-                    ContinueCard(a, c, Modifier.width((screen * 0.72f).coerceAtMost(340f).dp), { play(a, c.s, c.n, c.t, "") }) { removing = a.name }
+                    ContinueCard(a, c, Modifier.width((screen * 0.68f).coerceAtMost(340f).dp), { play(a, c.s, c.n, c.t, "") }) { removing = a.name }
                 }
             }
         }
@@ -300,19 +311,42 @@ private fun ContinueCard(a: Anime, c: Cont, modifier: Modifier, resume: () -> Un
     }
     val image = episode?.image?.ifEmpty { null } ?: a.backdrop.ifEmpty { a.poster }
     val total = if (c.d > 0) c.d else 1440
-    Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(S2).press(resume, remove)) {
+    Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(9.dp)).background(S2).press(resume, remove)) {
         Picture(img(image, "w500"), Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Color(0x55000000)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color(0xDD000000))))
-        Column(Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 66.dp, bottom = 14.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 19.dp, end = 74.dp, bottom = 18.dp)) {
             val title = if (a.movie) a.name else "${c.n}. " + (episode?.title?.ifEmpty { null } ?: a.name)
-            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${((total - c.t) / 60).coerceAtLeast(1)} minutos restantes", color = Color(0xFFD0D0D0), fontSize = 13.sp)
+            Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${((total - c.t) / 60).coerceAtLeast(1)} minutos restantes", color = Color(0xFFC4C4C4), fontSize = 11.sp)
         }
-        RoundIcon(IPlay, Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 14.dp), size = 44, bg = Color(0x66FFFFFF), onClick = resume)
-        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x55FFFFFF))) {
+        RoundIcon(IPlay, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 17.dp), size = 43, bg = Color(0x66FFFFFF), onClick = resume)
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).background(Color(0x55FFFFFF))) {
             Box(Modifier.fillMaxWidth((c.t.toFloat() / total).coerceIn(0f, 1f)).fillMaxHeight().background(accent))
         }
+    }
+}
+
+/** episódio que acabou de sair, dizendo se é dublado ou legendado */
+@Composable
+private fun NewsCard(a: Anime, n: Repo.News, modifier: Modifier, watch: () -> Unit) {
+    Column(modifier.clickable(onClick = watch)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1.58f).clip(RoundedCornerShape(8.dp)).background(S2)) {
+            Picture(img(n.image, "w500"), Modifier.fillMaxSize())
+            Text(
+                if (n.dubbed) "Dublado" else "Legendado", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(7.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xB3000000))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+        Text(
+            a.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp)
+        )
+        Text(
+            "${n.number}. ${n.title.ifEmpty { "Episódio ${n.number}" }}", color = Color(0xFFBDBDBD), fontSize = 12.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -321,7 +355,7 @@ private fun ContinueCard(a: Anime, c: Cont, modifier: Modifier, resume: () -> Un
 private fun Wide(a: Anime, modifier: Modifier, open: (Anime) -> Unit) {
     val ctx = LocalContext.current
     val logo by produceState("", a.name) { value = Repo.logo(ctx, a) }
-    Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(S2).clickable { open(a) }) {
+    Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(S2).clickable { open(a) }) {
         Picture(img(a.backdrop, "w500"), Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color(0xCC000000))))
         if (logo.isNotEmpty()) Box(Modifier.align(Alignment.BottomStart).padding(10.dp).fillMaxWidth(0.55f).fillMaxHeight(0.4f)) {
@@ -487,7 +521,7 @@ private fun More(go: (String) -> Unit, switchProfile: () -> Unit) {
             Entry(IList, "Todos os animes", "O catálogo inteiro") { go("todos") }
         }
         Spacer(Modifier.weight(1f))
-        Text("BUILD 0.17 - Capivara", color = Color(0xFF555555), fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+        Text("BUILD 0.18 - Capivara", color = Color(0xFF555555), fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
 }
 
