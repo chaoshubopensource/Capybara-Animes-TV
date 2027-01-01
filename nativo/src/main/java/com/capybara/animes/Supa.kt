@@ -52,6 +52,7 @@ object Supa {
     }
 
     /** kind "anon" = quem usa o app; "adm" = login do painel */
+    @Synchronized
     private fun auth(ctx: Context, kind: String = "anon"): String {
         if (token.isNotEmpty() && tokenKind == kind && System.currentTimeMillis() - tokenAt < 50 * 60_000L) return token
         val saved = prefs(ctx).getString(kind, null)
@@ -59,7 +60,7 @@ object Supa {
             return keep(ctx, kind, JSONObject(call("POST", "/auth/v1/token?grant_type=refresh_token", JSONObject().put("refresh_token", saved).toString())))
         } catch (e: java.io.IOException) {
             // sem internet não é motivo pra criar outra conta anônima
-            if (e.message?.startsWith("HTTP 4") != true) throw e
+            if (e.message !in listOf("HTTP 400", "HTTP 401", "HTTP 403")) throw e
         }
         if (kind == "adm") throw Exception("entre como admin")
         return keep(ctx, kind, JSONObject(call("POST", "/auth/v1/signup", "{}")))
