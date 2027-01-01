@@ -32,6 +32,7 @@ class AssView(context: Context) : View(context) {
     var player: Player? = null
     var zoom = false
     var on = false
+    var onFrame: () -> Unit = {}
 
     private var track: AssTrack? = null
     private var render: AssRender? = null
@@ -79,8 +80,8 @@ class AssView(context: Context) : View(context) {
         val s = if (zoom) max(sx, sy) else min(sx, sy)
         val w = vw * s
         val h = vh * s
-        // desenha no máximo em 720p e amplia: karaokê não engasga
-        val fh = min(h, 720f)
+        // desenha na resolução da tela (até 1080p); roda em outra linha, não trava o vídeo
+        val fh = min(h, 1080f)
         val k = h / fh
         val fw = (w / k).toInt()
         val x = (width - w) / 2
@@ -102,6 +103,7 @@ class AssView(context: Context) : View(context) {
                     left0 = x
                     top0 = y
                     invalidate()
+                    onFrame()
                 }
             }
         }

@@ -55,6 +55,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -92,6 +94,7 @@ class PlayerActivity : ComponentActivity() {
     private var skips by mutableStateOf(emptyList<Repo.Skip>())
     private var assText by mutableStateOf<String?>(null)
     private var waiting = false
+    private var cues by mutableStateOf("") // legenda simples (quando não tem .ass)
     private var quality by mutableIntStateOf(0) // 0 = automática
     private var zoom by mutableStateOf(false)
     private var pip by mutableStateOf(false)
@@ -145,6 +148,9 @@ class PlayerActivity : ComponentActivity() {
                         nextEpisode()
                     }
                 }
+                override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                    cues = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n")
+                }
                 override fun onPlayerError(error: PlaybackException) {
                     busy = false
                     message = "Não deu pra tocar este vídeo (${error.errorCodeName}).\nTente outro áudio em Opções."
@@ -159,6 +165,7 @@ class PlayerActivity : ComponentActivity() {
         loading?.cancel()
         starting?.cancel()
         assText = null
+        cues = ""
         busy = true
         message = ""
         after = null
@@ -338,15 +345,19 @@ class PlayerActivity : ComponentActivity() {
                 update = {
                     it.player = p
                     it.resizeMode = if (zoom) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    it.subtitleView?.visibility = if (assText == null) View.VISIBLE else View.GONE
+                    it.subtitleView?.visibility = if (pip && assText == null) View.VISIBLE else View.GONE
                 }, modifier = Modifier.fillMaxSize()
             )
+            // a legenda é redesenhada mais abaixo, por cima dos controles
+            var frame by remember { mutableIntStateOf(0) }
+            var assView by remember { mutableStateOf<AssView?>(null) }
             AndroidView(
-                factory = { AssView(it) },
+                factory = { AssView(it).also { v -> v.onFrame = { frame++ }; assView = v } },
                 update = {
                     it.player = p
                     it.zoom = zoom
                     it.on = subOn
+                    it.alpha = if (pip) 1f else 0f
                     it.load(assText)
                     it.invalidate()
                 }, modifier = Modifier.fillMaxSize()
@@ -466,6 +477,19 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
                 }
+            }
+
+            // legenda sempre na frente da interface (Canvas não rouba os toques)
+            if (subOn && assText != null) Canvas(Modifier.fillMaxSize()) {
+                frame // redesenha quando o libass entrega um quadro novo
+                drawIntoCanvas { c -> assView?.draw(c.nativeCanvas) }
+            }
+            if (subOn && assText == null && !waiting && cues.isNotEmpty()) Box(
+                Modifier.align(Alignment.BottomCenter).padding(start = 48.dp, end = 48.dp, bottom = 22.dp)
+            ) {
+                val base = androidx.compose.ui.text.TextStyle(fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, fontFamily = FONT, textAlign = TextAlign.Center)
+                Text(cues, style = base.copy(color = Color.Black, drawStyle = androidx.compose.ui.graphics.drawscope.Stroke(9f, join = androidx.compose.ui.graphics.StrokeJoin.Round)))
+                Text(cues, style = base.copy(color = Color.White))
             }
 
             if (options.isNotEmpty()) {
