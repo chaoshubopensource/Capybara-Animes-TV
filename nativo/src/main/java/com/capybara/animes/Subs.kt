@@ -132,3 +132,25 @@ class AssView(context: Context) : View(context) {
         }
     }
 }
+
+/** troca só o visual das falas (fonte, cor, contorno); posição, itálico, placas e karaokê ficam */
+fun crunchyroll(ass: String): String {
+    val py = Regex("(?m)^PlayResY\\s*:\\s*(\\d+)").find(ass)?.groupValues?.get(1)?.toIntOrNull() ?: 288
+    val k = py / 288.0
+    val other = Regex("(?i)sign|song|karaoke|romaji|title|credit|^(op|ed)\\b")
+    return ass.replace(Regex("(?m)^Style:[ \t]*([^\r\n]*)")) { m ->
+        val f = m.groupValues[1].split(",").toMutableList()
+        // 18 = alinhamento: 2 é embaixo (falas), 8 é em cima
+        if (f.size < 23 || f[18].trim() !in listOf("2", "8") || other.containsMatchIn(f[0])) return@replace m.value
+        f[1] = "Trebuchet MS"
+        f[2] = (19 * k).toInt().toString()
+        f[3] = "&H00FFFFFF"
+        f[5] = "&H00000000"
+        f[6] = "&H80000000"
+        f[7] = "-1"
+        f[15] = "1"
+        f[16] = (1.3 * k).toString()
+        f[17] = (0.6 * k).toString()
+        "Style: " + f.joinToString(",")
+    }
+}

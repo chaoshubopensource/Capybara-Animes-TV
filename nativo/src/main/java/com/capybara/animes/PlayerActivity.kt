@@ -94,6 +94,7 @@ class PlayerActivity : ComponentActivity() {
     private var skips by mutableStateOf(emptyList<Repo.Skip>())
     private var assText by mutableStateOf<String?>(null)
     private var waiting = false
+    private var crunchy by mutableStateOf(false)
     private var cues by mutableStateOf("") // legenda simples (quando não tem .ass)
     private var quality by mutableIntStateOf(0) // 0 = automática
     private var zoom by mutableStateOf(false)
@@ -109,6 +110,7 @@ class PlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val a = anime ?: return finish()
         Store.init(this)
+        crunchy = getSharedPreferences("capy", MODE_PRIVATE).getBoolean("crunchy", false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.also {
             it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -351,6 +353,7 @@ class PlayerActivity : ComponentActivity() {
             // a legenda é redesenhada mais abaixo, por cima dos controles
             var frame by remember { mutableIntStateOf(0) }
             var assView by remember { mutableStateOf<AssView?>(null) }
+            val shownAss = remember(assText, crunchy) { assText?.let { if (crunchy) crunchyroll(it) else it } }
             AndroidView(
                 factory = { AssView(it).also { v -> v.onFrame = { frame++ }; assView = v } },
                 update = {
@@ -358,7 +361,7 @@ class PlayerActivity : ComponentActivity() {
                     it.zoom = zoom
                     it.on = subOn
                     it.alpha = if (pip) 1f else 0f
-                    it.load(assText)
+                    it.load(shownAss)
                     it.invalidate()
                 }, modifier = Modifier.fillMaxSize()
             )
@@ -523,6 +526,10 @@ class PlayerActivity : ComponentActivity() {
                                 subOn = !subOn
                                 Store.setSub(sources.getOrNull(current)?.audio == "Dublado", subOn)
                                 p?.let { subtitles(it) }
+                            }
+                            if (sources.any { it.sub.isNotEmpty() }) Option(if (crunchy) "Estilo Crunchyroll: ligado" else "Estilo Crunchyroll: desligado", crunchy, ICc) {
+                                crunchy = !crunchy
+                                getSharedPreferences("capy", MODE_PRIVATE).edit().putBoolean("crunchy", crunchy).apply()
                             }
                         }
                         "quality" -> {
