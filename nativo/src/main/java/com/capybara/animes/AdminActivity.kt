@@ -198,6 +198,7 @@ class AdminActivity : ComponentActivity() {
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { subFile = it }
         val results = remember(l, query, anime) { if (anime != null || query.isBlank()) emptyList() else Repo.search(l.all, query).take(15) }
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (Supa.on) item { Btn("Copiar links do Firebase", S2, Modifier.fillMaxWidth()) { job { it.copyFromFirebase { s -> status = s } } } }
             item { Head("Anime") }
             item {
                 val a = anime

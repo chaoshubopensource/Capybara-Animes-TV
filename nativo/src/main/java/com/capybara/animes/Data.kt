@@ -259,6 +259,20 @@ object Repo {
         val dubbed = HashSet<String>()
         var page = ""
         val all = JSONObject()
+        if (Supa.on) {
+            runCatching {
+                val dubbed = HashSet<String>()
+                val found = HashSet<String>()
+                Supa.links(ctx).forEach { (key, list) ->
+                    all.put(key, list)
+                    if (list.length() > 0) found.add(key.substringBefore("::"))
+                    if ((0 until list.length()).any { list.getJSONObject(it).optString("audio") == "Dublado" }) dubbed.add(key.substringBefore("::"))
+                }
+                links.writeText(all.toString())
+                prefs.edit().putStringSet("manual", found).putStringSet("dubbed", dubbed).putLong("manualAt", System.currentTimeMillis()).apply()
+            }
+            return@withContext saved("manual") to saved("dub")
+        }
         val ok = runCatching {
             do {
                 val r = JSONObject(
@@ -290,11 +304,13 @@ object Repo {
     private const val DOCS = "projects/$FB_PROJECT/databases/(default)/documents"
 
     suspend fun uid(ctx: Context): String = withContext(Dispatchers.IO) {
+        if (Supa.on) return@withContext Supa.uid(ctx)
         val part = idToken(ctx).split('.')[1]
         JSONObject(String(android.util.Base64.decode(part, android.util.Base64.URL_SAFE))).getString("user_id")
     }
 
     suspend fun comments(ctx: Context, thread: String, limit: Int): List<Comment> = withContext(Dispatchers.IO) {
+        if (Supa.on) return@withContext Supa.comments(ctx, thread, limit)
         val r = JSONObject(http("https://firestore.googleapis.com/v1/$DOCS/threads/$thread/comments?pageSize=$limit&orderBy=createdAt%20desc", token = idToken(ctx)))
         r.optJSONArray("documents").objects().map { d ->
             val f = d.getJSONObject("fields")
@@ -317,6 +333,7 @@ object Repo {
     }
 
     suspend fun comment(ctx: Context, thread: String, text: String, name: String, avatar: String, parent: String) {
+        if (Supa.on) return withContext(Dispatchers.IO) { Supa.comment(ctx, thread, text, name, avatar, parent) }
         val me = uid(ctx)
         withContext(Dispatchers.IO) {
             fun s(v: String) = JSONObject().put("stringValue", v)
@@ -335,6 +352,7 @@ object Repo {
     }
 
     suspend fun like(ctx: Context, thread: String, id: String, on: Boolean) {
+        if (Supa.on) return withContext(Dispatchers.IO) { Supa.like(ctx, id, on) }
         val me = uid(ctx)
         withContext(Dispatchers.IO) {
             val who = JSONObject().put("values", JSONArray().put(JSONObject().put("stringValue", me)))
@@ -351,6 +369,7 @@ object Repo {
     }
 
     suspend fun deleteComment(ctx: Context, thread: String, id: String) = withContext(Dispatchers.IO) {
+        if (Supa.on) return@withContext Supa.delete(ctx, id)
         commit(ctx, JSONObject().put("delete", "$DOCS/threads/$thread/comments/$id"))
     }
 
@@ -407,6 +426,7 @@ object Repo {
     }
 
     suspend fun commentCount(ctx: Context, thread: String): Int = withContext(Dispatchers.IO) {
+        if (Supa.on) return@withContext Supa.count(ctx, thread)
         val query = JSONObject().put("structuredAggregationQuery", JSONObject()
             .put("structuredQuery", JSONObject().put("from", JSONArray().put(JSONObject().put("collectionId", "comments"))))
             .put("aggregations", JSONArray().put(JSONObject().put("alias", "n").put("count", JSONObject()))))
@@ -618,6 +638,7 @@ object Repo {
         val url = "https://firestore.googleapis.com/v1/projects/$FB_PROJECT/databases/(default)/documents/overrides/${Uri.encode(docId, "!*'()")}"
         // primeiro o link atual no banco; se não achar ou o banco falhar, a lista guardada no aparelho
         val live = runCatching {
+            if (Supa.on) return@runCatching Supa.link(ctx, key)
             JSONObject(http(url, token = idToken(ctx))).optJSONObject("fields")?.optJSONObject("list")?.let { value(it) } as? JSONArray
         }
         val list = live.getOrNull() ?: runCatching { JSONObject(File(ctx.filesDir, "links.json").readText()).optJSONArray(key) }.getOrNull()

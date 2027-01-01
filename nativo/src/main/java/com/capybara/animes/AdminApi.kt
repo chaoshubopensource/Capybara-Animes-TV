@@ -35,9 +35,10 @@ class AdminApi(private val ctx: Context, private val lib: Library) {
     private var tokenAt = 0L
 
     // ---- login ----
-    val logged get() = prefs.getString("refresh", null) != null
+    val logged get() = if (Supa.on) Supa.logged(ctx) else prefs.getString("refresh", null) != null
 
     suspend fun login(email: String, password: String) = withContext(Dispatchers.IO) {
+        if (Supa.on) return@withContext Supa.login(ctx, email, password)
         val body = JSONObject().put("email", email).put("password", password).put("returnSecureToken", true)
         val r = JSONObject(http("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$FB", body.toString()))
         token = r.getString("idToken")
@@ -46,6 +47,7 @@ class AdminApi(private val ctx: Context, private val lib: Library) {
     }
 
     fun logout() {
+        if (Supa.on) return Supa.logout(ctx)
         token = ""
         prefs.edit().remove("refresh").apply()
     }
@@ -86,6 +88,10 @@ class AdminApi(private val ctx: Context, private val lib: Library) {
 
     suspend fun all(force: Boolean = false): HashMap<String, JSONArray> = withContext(Dispatchers.IO) {
         cache?.let { if (!force || System.currentTimeMillis() - cacheAt < 600_000L) return@withContext it }
+        if (Supa.on) return@withContext Supa.links(ctx, "adm").also {
+            cache = it
+            cacheAt = System.currentTimeMillis()
+        }
         val out = HashMap<String, JSONArray>()
         var page = ""
         do {
@@ -106,6 +112,7 @@ class AdminApi(private val ctx: Context, private val lib: Library) {
     }
 
     suspend fun one(key: String): JSONArray = withContext(Dispatchers.IO) {
+        if (Supa.on) return@withContext Supa.link(ctx, key, "adm") ?: JSONArray()
         try {
             val d = JSONObject(http("https://firestore.googleapis.com/v1/$DOCS/overrides/${Uri.encode(docId(key), "!*'()")}", token = auth()))
             d.optJSONObject("fields")?.optJSONObject("list")?.let { un(it) } as? JSONArray ?: JSONArray()
@@ -120,7 +127,8 @@ class AdminApi(private val ctx: Context, private val lib: Library) {
     }
 
     suspend fun set(key: String, list: JSONArray) = withContext(Dispatchers.IO) {
-        commit(JSONObject().put("update", JSONObject().put("name", "$DOCS/overrides/${docId(key)}").put("fields", JSONObject().put("key", fs(key)).put("list", fs(list)))))
+        if (Supa.on) Supa.save(ctx, listOf(key to list))
+        else commit(JSONObject().put("update", JSONObject().put("name", "$DOCS/overrides/${docId(key)}").put("fields", JSONObject().put("key", fs(key)).put("list", fs(list)))))
         cache?.put(key, list)
         // o player do app usa essa cópia quando o banco está no limite
         runCatching {
@@ -143,6 +151,30 @@ class AdminApi(private val ctx: Context, private val lib: Library) {
 
     fun entry(audio: String, url: String, quality: String, sub: JSONObject?): JSONObject =
         JSONObject().put("audio", audio).put("url", url).put("qualities", JSONArray().put(quality)).apply { if (sub != null) put("sub", sub) }
+
+    /** lê tudo do Firebase (conta anônima) e grava no Supabase */
+    suspend fun copyFromFirebase(say: (String) -> Unit): String = withContext(Dispatchers.IO) {
+        say("Lendo os links do Firebase…")
+        val anon = JSONObject(http("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=$FB", "{\"returnSecureToken\":true}")).getString("idToken")
+        val out = HashMap<String, JSONArray>()
+        var page = ""
+        do {
+            val r = JSONObject(http("https://firestore.googleapis.com/v1/$DOCS/overrides?pageSize=300" + if (page.isEmpty()) "" else "&pageToken=${Uri.encode(page)}", token = anon))
+            r.optJSONArray("documents").objs().forEach { d ->
+                val f = d.optJSONObject("fields") ?: return@forEach
+                val id = d.s("name").substringAfterLast('/')
+                val key = f.optJSONObject("key")?.s("stringValue").orEmpty().ifEmpty { Uri.decode(id) }
+                val norm = normName(key.substringBefore("::")) + "::" + key.substringAfter("::")
+                val list = f.optJSONObject("list")?.let { un(it) } as? JSONArray ?: JSONArray()
+                if (id == docId(norm) || norm !in out) out[norm] = list
+            }
+            page = r.s("nextPageToken")
+        } while (page.isNotEmpty())
+        say("Gravando ${out.size} episódios no Supabase…")
+        Supa.save(ctx, out.map { it.key to it.value })
+        cache = null
+        "✅ ${out.size} episódio(s) copiados."
+    }
 
     // ---- importar o JSON do scraper ----
     suspend fun import(name: String, text: String, audio: String, quality: String, say: (String) -> Unit): String {
@@ -182,6 +214,7 @@ class AdminApi(private val ctx: Context, private val lib: Library) {
 
     // ---- reports ----
     suspend fun reports(): List<JSONObject> = withContext(Dispatchers.IO) {
+        if (Supa.on) return@withContext Supa.reports(ctx)
         JSONObject(http("https://firestore.googleapis.com/v1/$DOCS/reports?pageSize=200&orderBy=createdAt%20desc", token = auth()))
             .optJSONArray("documents").objs().map { d ->
                 val f = d.optJSONObject("fields") ?: JSONObject()
@@ -192,6 +225,7 @@ class AdminApi(private val ctx: Context, private val lib: Library) {
     }
 
     suspend fun reportStatus(id: String, status: String) = withContext(Dispatchers.IO) {
+        if (Supa.on) return@withContext Supa.reportStatus(ctx, id, status)
         commit(
             JSONObject().put("update", JSONObject().put("name", "$DOCS/reports/$id").put("fields", JSONObject().put("status", fs(status))))
                 .put("updateMask", JSONObject().put("fieldPaths", JSONArray().put("status")))
